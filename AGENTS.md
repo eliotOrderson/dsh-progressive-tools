@@ -17,7 +17,7 @@ families at the cost of cache stability.
 
 | Path | Purpose |
 | --- | --- |
-| `src/index.ts` | Plugin entry: config resolution, tool registration, prompt projection, routing guard, lifecycle events |
+| `src/index.ts` | Plugin entry: config resolution, tool registration, tool-surface restriction, routing guard, lifecycle events |
 | `src/catalog.ts` | Catalog construction, wildcard matching, BM25-style tool search, group ranking |
 | `src/state.ts` | Dynamic-mode activation state: LRU eviction, turn expiry, snapshots |
 | `src/defaults.ts` | Default config values, always-visible patterns, built-in family rules |
@@ -28,7 +28,7 @@ families at the cost of cache stability.
 
 ## Commands
 
-Current release: `0.7.0`; supported host core baseline: `0.2.0-rc.1`.
+Current release: `0.8.0`; supported host core baseline: `0.2.2-rc.5`.
 Core peers are pinned to the tested prerelease. Do not broaden the range
 without a compatibility run. Read [docs/README.md](./docs/README.md) for
 onboarding, migration, testing, release and maintenance guidance.
@@ -40,6 +40,7 @@ pnpm run lint         # oxlint src tests
 pnpm run test         # vitest run
 pnpm run build        # tsc -p tsconfig.build.json -> lib/
 pnpm run check        # typecheck + lint + test + build + publint (run before finishing)
+pnpm run cache-report # measured provider cache hits from a stored session log
 pnpm peers check      # confirm the installed validation graph has no peer conflicts
 ```
 

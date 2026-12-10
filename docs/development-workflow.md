@@ -15,11 +15,14 @@ or session protocols merely to make a failing fixture pass.
 ## Make the smallest complete change
 
 1. Reproduce the problem at the public runtime boundary.
-2. Identify the owner: catalog ranking, state, prompt projection, routing, or replay.
+2. Identify the owner: catalog ranking, state, tool-surface restriction, routing, or replay.
 3. Implement the change with public services and reversible effects.
 4. Add behavior tests, including resume/unload when state or lifecycle changes.
 5. Update both overviews, configuration, architecture and changelog if behavior changes.
 6. Run the required checks and inspect the staged diff before committing.
+   For a change that can affect the request prefix, also run
+   `pnpm run cache-report <session-id>` over a real session and compare the
+   hit rate on steps without a header change.
 
 An agent's explanation is not acceptance evidence. Keep a failing request,
 assertion, or reproducible scenario that a maintainer can inspect. When a

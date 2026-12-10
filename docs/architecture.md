@@ -2,23 +2,26 @@
 
 ## Runtime baseline
 
-The current checkout targets `0.2.0-rc.1`. Calls use `ToolCallId`, and replay
+The current checkout targets `0.2.2-rc.5`. Calls use `ToolCallId`, and replay
 reads `session.snapshotEvents()` instead of the former mutable event view.
-Host tool schemas may include `deferLoading`. stable-proxy still removes
-deferred catalog tools from the assembled request, because a route without
-tool updates strips that flag and sends the full schema. A tool that is
-already on the stable surface keeps the flag.
+Host tool schemas may include `deferLoading`. stable-proxy narrows the
+agent-scoped tool view with `tools.restrict()`, so deferred catalog tools stay
+off the assembled request while the registry keeps them executable for
+`tool_dispatch`: a route without tool updates would otherwise materialize the
+flag and send the full schema. A tool that is already on the stable surface
+keeps the flag.
 
-Current PTC subcalls persist `tool/ptc-dispatch`; replay also recognizes old
-`tool/code-dispatch` records retained as ignorable events by host migration.
-The plugin itself does not rewrite session storage.
+PTC transport moved into its own executor package on `0.2.2-rc.5`, and its
+dispatch records are no longer part of the session event map, so the PTC suites
+in this checkout are skipped. The plugin itself does not rewrite session
+storage.
 
 Agent creation is asynchronous and the integration harness mounts session
 projections. Request prefix tests compare the leading system-role message,
 because loop-built requests no longer populate the standalone `system` field.
-Additional PTC/both tests exercise the real dispatch bridge through
-`ctx.ptcRuntime`, checking both SDK languages and unload/reload replay. They
-do not certify the language interpreters or measure provider cache savings.
+Additional PTC/both tests are skipped on this baseline: they drive the dispatch
+bridge through a `ctx.ptcRuntime` fixture that no longer matches the seam the
+host exposes.
 
 ## Goals and invariants
 
@@ -32,10 +35,12 @@ The default architecture has four invariants:
 The plugin uses only public Harness APIs and extension points:
 
 - `ctx.systemPrompt.section()` for stable discovery guidance;
-- `system-prompt/assemble` for the authoritative request projection;
+- `system-prompt/assemble` for the discovery guidance and PTC section rendering;
+- `ctx.tools.restrict()` for the stable agent-scoped tool surface;
 - `ctx.tools.register()` for search and dispatch;
 - `ctx.tools.guard()` for monotonic routing enforcement;
-- `ctx.tools.execute()` for nested real-tool execution;
+- `ToolExecutionPipeline` from `@deepseek-ai/dsh-tools/pipeline` for nested
+  real-tool execution;
 - `tools/result` for authoritative discovery commits;
 - `tools/change` for in-process catalog invalidation;
 - `agent/created` and durable session events for state initialization;
@@ -62,13 +67,17 @@ systemPrompt.assemble()
 ```
 
 Version 0.1.0 installed a restriction in `agent/pre-step`, so it could affect
-only the following assembly. Version 0.2.0 performs the authoritative
-projection in `system-prompt/assemble`, after all providers have contributed
-but before AgentLoop stores or sends the request.
+only the following assembly. Versions through 0.7.0 projected the tool list
+inside `system-prompt/assemble`. `0.2.2-rc.5` no longer hands the `tools` array
+to that waterfall and re-attaches its own table afterwards, so 0.8.0 installs an
+agent-scoped restriction again: `agent.ctx.tools.restrict()` decides what the
+model sees, and the waterfall only shapes sections.
 
-`agent/created` eagerly initializes the catalog for normal creation and
-resume. The assembly hook remains authoritative and also covers hot reload,
-late registration, and callers that assemble without a normal startup event.
+`agent/created` eagerly initializes the catalog and the restriction for normal
+creation and resume. `tools/change` marks the catalog dirty, and the next
+prepare rebuilds both. A composition change therefore takes effect on the next
+step, which matches the cache guarantee: within an unchanged composition the
+tool list is byte-stable, and a deliberate composition change may alter it once.
 
 ## Stable-proxy mode
 
@@ -84,10 +93,12 @@ name set:
   them);
 - the reserved `run_code` transport when DSH exposes it.
 
-The complete registry remains visible to in-process code. The assembly
-waterfall filters only the final `PromptAssembly.tools` projection. In Code
-Mode and `both` mode, the `tools:sdk` section is regenerated from the same
-stable names, preserving one coherent presentation.
+The complete registry remains visible to in-process code. The agent-scoped
+restriction admits only the stable names, so the host's prompt provider and the
+step's tool admission both see the small surface, while `tool_dispatch`
+resolves a deferred definition from the registry. In Code Mode and `both` mode,
+the `tools:sdk` section is regenerated from the same stable names, preserving
+one coherent presentation.
 
 `deferToolGuidance` conservatively removes a section only when its name is an
 exact hidden-tool guidance slot (`tool:<name>` or `tool:<name>:...`). General
@@ -138,7 +149,9 @@ agent's discovered set. Failed or invalid searches do not mutate live state.
 ### Dispatch
 
 `tool_dispatch` accepts an exact discovered name and one JSON object of
-arguments. It then calls the ordinary registry:
+arguments. It resolves the definition through the agent's view, then each
+ancestor scope (where an agent preset mounts most tool plugins), then the
+global registry, and calls the ordinary pipeline:
 
 ```text
 tool_dispatch root execution
@@ -259,3 +272,22 @@ Tool registrations, the prompt section, assembly listener, guard, and event
 listeners are Cordis-owned effects. Agent disposal removes its state and lifts
 any dynamic restriction. Plugin unload lifts all remaining restrictions and
 clears authorization tokens before its registered tools disappear.
+
+## Management page
+
+The browser half is a client bundle (`./client`, declared through
+`dsh.client`) that registers into `plugins.bundle.config`, keyed by the package
+name, so it renders on this bundle's own page in **Plugins**.
+
+The Host half provides two Remotes, `progressiveTools/catalog` and
+`progressiveTools/setVisible`. The catalog projects every scope in each live
+agent's chain plus the resolved patterns; the write goes through
+`ctx.configEditor.edit()`, the same path every plugin page uses, so the value
+lands in the profile's user layer.
+
+`alwaysVisible` is declared volatile. The Loader therefore commits a saved list
+into the running fiber instead of restarting the plugin: `apply` re-reads the
+reference on each request, resets the frozen surface when the patterns changed,
+and reinstalls the restriction ahead of the turn's tool snapshot. A deferred
+tool stays reachable through `tool_search` and `tool_dispatch`; switches never
+touch the registry.

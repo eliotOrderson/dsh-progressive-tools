@@ -6,19 +6,17 @@ fail loudly.
 
 ## Runtime compatibility
 
-Version `0.7.0` targets runtime `0.2.0-rc.1` and pins its core peers
+Version `0.8.0` targets runtime `0.2.2-rc.5` and pins its core peers
 to that tested version. `0.1.7-rc.2` and earlier baselines are not accepted.
 Do not assume compatibility with a later prerelease without a new compatibility
 run. Existing plugin configuration remains
 unchanged. Host `deferLoading` is preserved on tools that stay on the stable
-surface. Deferred catalog tools are still omitted from the assembled request. PTC presentation is configured on the host tool runtime with
-`mode: ptc` or `mode: both`; the plugin's own `mode` still selects
-`stable-proxy` or `dynamic`.
+surface. Deferred catalog tools are still omitted from the assembled request:
+`tools.restrict()` narrows the agent-scoped view to the stable surface. Native
+and PTC transports are separate executor packages the host mounts; the plugin's
+own `mode` still selects `stable-proxy` or `dynamic`.
 
-The host owns session format migration. Discovery replay accepts current
-`tool/ptc-dispatch` records and historical `tool/code-dispatch` records when
-the host preserves them as ignorable events. This does not make an arbitrary
-old host session file loadable by the new runtime.
+The host owns session format migration.
 
 ## Options
 
@@ -80,6 +78,25 @@ session sees the new composition.
 Keep this list small. Filesystem names are included because ordinary read,
 write, and search work is frequent enough to pay on every request; add further
 tools only when their direct schema is similarly worth that cost.
+
+## Manage tools from the plugin page
+
+The installed plugin carries a management page in **Plugins** > the bundle's
+own page. It lists the tools of the current composition in two groups,
+**enabled** (directly on the surface) and **not enabled** (deferred into the
+catalog), and every switch writes `alwaysVisible` through the profile's
+configuration editor, so no file needs editing by hand. The list unions the
+global registry with every scope in each live agent's chain, so tools an agent
+preset mounts per agent are included even while the stable restriction hides
+them from that agent. `tool_search`, `tool_dispatch`, and
+`tool_result_read` stay fixed and cannot be switched off.
+
+A switch writes an explicit list: a wildcard pattern survives a save only when
+every tool it currently covers stays enabled, otherwise its remaining matches
+become exact names. `alwaysVisible` is a volatile field, so the running plugin
+adopts the list without a restart and the next request assembles with the new
+surface; that one-time surface change invalidates the provider's prefix cache,
+exactly like editing the file by hand.
 
 ## Wildcards
 

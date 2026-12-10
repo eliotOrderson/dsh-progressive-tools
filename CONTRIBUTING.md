@@ -12,7 +12,7 @@ Requirements:
 
 - Node.js `^22.19.0` or `>=24.0.0`
 - pnpm 11
-- The exact host core versions declared in `package.json` (`0.2.0-rc.1` for this release)
+- The exact host core versions declared in `package.json` (`0.2.2-rc.5` for this release)
 
 ```sh
 pnpm install
@@ -24,7 +24,7 @@ pnpm peers check
 
 - Keep runtime behavior on public DeepSeek Harness services and events.
 - Preserve per-agent isolation and reversible Cordis cleanup.
-- Keep prompt projection and execution routing aligned. Any newly deferred path
+- Keep the tool-surface restriction and execution routing aligned. Any newly deferred path
   must be covered by the monotonic routing guard and an end-to-end request test.
 - Add tests for behavior changes, including resume or unload behavior when
   relevant.

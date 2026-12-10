@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Progressive tools",
+    "description": "Keeps the default tool surface small. The plugin's own page chooses which tools stay enabled and which move to the on-demand catalog."
+  }
+}

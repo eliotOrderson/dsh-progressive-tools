@@ -6,12 +6,15 @@
  * dynamic mode remains available for deployments that require native schemas.
  */
 
+import { createRequire } from 'node:module'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import { scopeChainOf } from '@deepseek-ai/dsh-scope'
 import { ToolCallId, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { defineTool, renderToolsSdk, renderToolsSdkPy } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type {
   InferValue,
   JsonSchemaNode,
@@ -69,6 +72,8 @@ import {
   projectSearch,
   SEARCH_PROTOCOL_V3,
 } from './projection.js'
+import { provideCatalogRemote } from './remote.js'
+import { samePatterns, stableSurfaceNames } from './surface.js'
 import { budgetDispatchContent, dropAgentResults, dropAllResults, readStoredResult } from './result-budget.js'
 import type {
   ActiveGroupState,
@@ -190,7 +195,8 @@ export const Config = z.object({
   mode: z.string().default(DEFAULT_MODE),
   toolName: z.string().default(DEFAULT_TOOL_NAME),
   dispatchToolName: z.string().default(DEFAULT_DISPATCH_TOOL_NAME),
-  alwaysVisible: z.array(z.string()).default([...DEFAULT_ALWAYS_VISIBLE]),
+  // Volatile: the management page edits it while the plugin keeps running.
+  alwaysVisible: z.array(z.string()).default([...DEFAULT_ALWAYS_VISIBLE]).volatile(),
   groups: z.array(groupConfigSchema).default(DEFAULT_GROUPS.map(group => ({
     ...group,
     description: group.description ?? '',
@@ -366,14 +372,15 @@ function resolveFamilyDiscovery(value: string | undefined): FamilyDiscovery {
   return discovery
 }
 
-function samePatterns(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((pattern, index) => pattern === right[index])
+/** Read a live config reference, or the plain value a caller supplied. */
+function liveValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value
+  const getter = Reflect.get(value, 'get')
+  return typeof getter === 'function' ? Reflect.apply(getter, value, []) : value
 }
 
-function visiblePatterns(config: Config): readonly string[] {
-  const explicit = config.alwaysVisible
-  const coding = (config.profile ?? DEFAULT_PROFILE) === 'coding'
-  if (!coding) return explicit ?? [...DEFAULT_ALWAYS_VISIBLE]
+function surfacePatterns(explicit: readonly string[] | undefined, profile: SurfaceProfile): readonly string[] {
+  if (profile !== 'coding') return explicit ?? [...DEFAULT_ALWAYS_VISIBLE]
   // A schema default fills alwaysVisible before apply. Treat that default as
   // "not customized" so the coding profile can add registered terminal tools.
   // Any other list is an explicit user surface and wins.
@@ -383,27 +390,11 @@ function visiblePatterns(config: Config): readonly string[] {
   return explicit
 }
 
-function freezeStableNames(schemas: readonly ToolSchemaView[], config: ResolvedConfig): Set<string> {
-  let patterns = config.alwaysVisible
-  if (config.profile === 'auto' && samePatterns(patterns, DEFAULT_ALWAYS_VISIBLE)) {
-    const terminal = schemas.some(schema =>
-      schema.name !== 'run_code' && matchesToolName(schema.name, CODING_PROFILE_PATTERNS),
-    )
-    if (terminal) patterns = [...DEFAULT_ALWAYS_VISIBLE, ...CODING_PROFILE_PATTERNS]
-  }
-  const names = new Set(schemas
-    .filter(schema => schema.name === config.toolName
-      || schema.name === config.dispatchToolName
-      || (config.resultBudget && schema.name === 'tool_result_read')
-      || matchesToolName(schema.name, patterns))
-    .map(schema => schema.name))
-  if (config.autoloadMaxTools > 0) {
-    const deferred = schemas.filter(schema => schema.name !== 'run_code' && !names.has(schema.name))
-    if (deferred.length > 0 && deferred.length <= config.autoloadMaxTools) {
-      for (const schema of deferred) names.add(schema.name)
-    }
-  }
-  return names
+function visiblePatterns(config: Config): readonly string[] {
+  return surfacePatterns(
+    liveValue(config.alwaysVisible) as readonly string[] | undefined,
+    resolveProfile(config.profile),
+  )
 }
 
 interface AgentState {
@@ -416,6 +407,8 @@ interface AgentState {
   restrictableNames: Set<string>
   eagerNames: Set<string>
   stableNames: Set<string> | undefined
+  /** `alwaysVisible` the cached stable surface was derived from. */
+  patterns: readonly string[]
   catalogDirty: boolean
   restored: boolean
   readonly guidance: Map<string, string>
@@ -431,6 +424,29 @@ interface LoggedCall {
 
 interface ToolSdkSchema extends ToolSchemaView {
   readonly output: JsonSchemaNode
+}
+
+interface SdkRenderers {
+  readonly renderToolsSdk: (schemas: readonly ToolSdkSchema[]) => string
+  readonly renderToolsSdkPy: (schemas: readonly ToolSdkSchema[]) => string
+}
+
+// 0.2.1-rc.3 moved the SDK renderers out of dsh-tools into the PTC executor
+// package, which a native-tool profile does not mount. Resolve lazily so the
+// plugin still loads without it and simply leaves the SDK section untouched.
+let sdkRenderers: SdkRenderers | undefined
+
+function sdkRenderersOf(): SdkRenderers | undefined {
+  if (sdkRenderers !== undefined) return sdkRenderers
+  try {
+    const load = createRequire(import.meta.url)
+    const loaded = load('@deepseek-ai/dsh-tool-executor-ptc') as Partial<SdkRenderers>
+    if (typeof loaded.renderToolsSdk !== 'function' || typeof loaded.renderToolsSdkPy !== 'function') return undefined
+    sdkRenderers = { renderToolsSdk: loaded.renderToolsSdk, renderToolsSdkPy: loaded.renderToolsSdkPy }
+    return sdkRenderers
+  } catch {
+    return undefined
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -688,11 +704,54 @@ function exactGuidanceForDeferredTool(sectionName: string, deferredNames: Readon
 }
 
 export function apply(ctx: Context, input: Config): void {
-  const config = resolveConfig(input)
+  let config = resolveConfig(input)
+  // `alwaysVisible` is volatile: the config editor commits a new value into the
+  // running fiber instead of restarting the plugin. Resolve it on read so the
+  // next step, the management page, and autoload all see the same surface.
+  const readPatterns = (): readonly string[] => {
+    const raw = input === undefined
+      ? undefined
+      : liveValue(Reflect.get(input as object, 'alwaysVisible'))
+    const explicit = Array.isArray(raw) ? raw as readonly string[] : undefined
+    return surfacePatterns(explicit, config.profile)
+      .map((pattern, index) => nonEmpty(pattern, `alwaysVisible[${index}]`))
+  }
+  const refreshPatterns = (): void => {
+    const next = readPatterns()
+    if (samePatterns(next, config.alwaysVisible)) return
+    config = { ...config, alwaysVisible: next }
+  }
+  const currentConfig = (): ResolvedConfig => {
+    // A page read must not mutate the config a live assembly is using: report a
+    // detached view, and let the next step's prepare apply the change.
+    const next = readPatterns()
+    return samePatterns(next, config.alwaysVisible) ? config : { ...config, alwaysVisible: next }
+  }
+  provideCatalogRemote(ctx, currentConfig)
   const states = new WeakMap<Agent, AgentState>()
   const liveStates = new Set<AgentState>()
   const skillBindings = new Map(config.skillBindings.map(binding => [binding.skill, binding.groups] as const))
   const authorizedProxyParents = new Set<ToolExecutionToken>()
+  // Dispatch runs a deferred tool through the same ordered policy pipeline a
+  // direct call uses. The registry fallback keeps catalog tools resolvable even
+  // when the stable surface restricts them away from the model's view.
+  const globalTool = (name: string) =>
+    ctx.tools.definitions(undefined).find(definition => definition.name === name)
+  // A preset mounts most tool plugins in an ancestor scope of the agent, and
+  // the stable restriction hides deferred tools from the agent's own view, so
+  // a dispatch must also consult the agent's scope chain.
+  const ancestorTool = (name: string, scope: object | undefined) => {
+    if (scope === undefined) return undefined
+    for (const ancestor of scopeChainOf(scope).slice(1)) {
+      const definition = ctx.tools.get(name, ancestor)
+      if (definition !== undefined) return definition
+    }
+    return undefined
+  }
+  const pipeline = new ToolExecutionPipeline(ctx, {
+    get: (name, scope, toolSet) =>
+      ctx.tools.executable(name, scope, toolSet) ?? ancestorTool(name, scope) ?? globalTool(name),
+  })
   let restrictionMutationDepth = 0
 
   const mutateRestriction = <T>(operation: () => T): T => {
@@ -727,6 +786,7 @@ export function apply(ctx: Context, input: Config): void {
       restrictableNames: new Set(),
       eagerNames: new Set(),
       stableNames: undefined,
+      patterns: [...config.alwaysVisible],
       catalogDirty: true,
       restored: false,
       guidance: new Map(),
@@ -824,9 +884,14 @@ export function apply(ctx: Context, input: Config): void {
   }
 
   const rebuildStableCatalog = (state: AgentState): void => {
+    // The stable restriction hides deferred tools from the agent's own view, so
+    // a rebuild under it would observe only the surface and empty the catalog.
+    // Lift it first; prepareStableState reinstalls it after the rebuild.
+    disposeRestriction(state)
     const schemas = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
     if (state.stableNames === undefined) {
-      state.stableNames = freezeStableNames(schemas, config)
+      state.stableNames = stableSurfaceNames(schemas, config)
+      state.patterns = [...config.alwaysVisible]
     }
     const managed = schemas.filter(schema =>
       schema.name !== 'run_code' && !state.stableNames!.has(schema.name),
@@ -881,14 +946,48 @@ export function apply(ctx: Context, input: Config): void {
     state.restriction = mutateRestriction(() => state.agent.ctx.tools.restrict({ allow: [...allow].sort() }))
   }
 
+  const installStableRestriction = (state: AgentState): void => {
+    disposeRestriction(state)
+    const desired = state.stableNames
+    if (desired === undefined) return
+    const unrestricted = state.agent.ctx.tools.schemas(state.agent).map(schema => schema.name)
+    const hideInherited = mutateRestriction(() => state.agent.ctx.tools.restrict({ allow: [] }))
+    let ownNames: Set<string>
+    try {
+      ownNames = new Set(state.agent.ctx.tools.schemas(state.agent).map(schema => schema.name))
+    } finally {
+      mutateRestriction(hideInherited)
+    }
+    const allow = unrestricted
+      .filter(name => name !== 'run_code' && !ownNames.has(name) && desired.has(name))
+      .sort()
+    if (allow.length === 0) return
+    state.restriction = mutateRestriction(() => state.agent.ctx.tools.restrict({ allow }))
+  }
+
   const prepareStableState = (agent: Agent): AgentState => {
+    refreshPatterns()
     const state = ensureState(agent)
-    if (state.catalogDirty) rebuildStableCatalog(state)
+    if (!samePatterns(state.patterns, config.alwaysVisible)) {
+      state.patterns = [...config.alwaysVisible]
+      state.stableNames = undefined
+      // The catalog membership changed, so the frozen capability summary is stale.
+      state.capabilityText = undefined
+      state.catalogDirty = true
+    }
+    const rebuilt = state.catalogDirty
+    if (rebuilt) rebuildStableCatalog(state)
+    if (rebuilt || state.restriction === undefined) installStableRestriction(state)
     return state
   }
 
   const prepareDynamicState = (agent: Agent, turn: number): AgentState => {
+    refreshPatterns()
     const state = ensureState(agent)
+    if (!samePatterns(state.patterns, config.alwaysVisible)) {
+      state.patterns = [...config.alwaysVisible]
+      state.catalogDirty = true
+    }
     state.progressive.currentTurn = Math.max(state.progressive.currentTurn, turn)
     if (state.catalogDirty) rebuildDynamicCatalog(state)
     expireGroups(state.progressive, state.progressive.currentTurn, config)
@@ -1140,12 +1239,16 @@ export function apply(ctx: Context, input: Config): void {
           && !(config.statusGrantsDiscovery && state.catalogListed)) {
           throw new Error(`tool ${JSON.stringify(args.name)} has not been discovered; call ${config.toolName} with the exact name ${JSON.stringify(args.name)} as the query to load its schema, then dispatch`)
         }
+        // The stable surface restricts deferred tools away from the agent view,
+        // so resolve through the registry the whole composition shares.
         const definition = exec.agent.ctx.tools.get(args.name, exec.agent)
+          ?? ancestorTool(args.name, exec.agent)
+          ?? globalTool(args.name)
         if (definition === undefined) throw new Error(`tool ${JSON.stringify(args.name)} is no longer registered`)
 
         authorizedProxyParents.add(exec.token)
         try {
-          const nested = await exec.agent.ctx.tools.execute({
+          const prepared = await pipeline.prepare({
             signal: exec.signal,
             callId: ToolCallId(`${String(exec.callId)}:dispatch`),
             rootCallId: exec.rootCallId,
@@ -1153,7 +1256,11 @@ export function apply(ctx: Context, input: Config): void {
             name: args.name,
             arguments: args.arguments,
             agent: exec.agent,
+            ...exec.toolSet === undefined ? {} : { toolSet: exec.toolSet },
           })
+          const nested = prepared.kind === 'dispatch'
+            ? await pipeline.complete(prepared.exec, await pipeline.dispatch(prepared.exec))
+            : await pipeline.complete(prepared.exec, prepared)
           for (const context of nested.additionalContexts ?? []) exec.deferContext(context)
           if (nested.concludesTurn === true) exec.concludeTurn()
           if (nested.isError) {
@@ -1291,7 +1398,9 @@ export function apply(ctx: Context, input: Config): void {
         output: definition.output.schema,
       })
     }
-    return text.includes('```python') ? renderToolsSdkPy(schemas) : renderToolsSdk(schemas)
+    const renderers = sdkRenderersOf()
+    if (renderers === undefined) return text
+    return text.includes('```python') ? renderers.renderToolsSdkPy(schemas) : renderers.renderToolsSdk(schemas)
   }
 
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
@@ -1340,7 +1449,6 @@ export function apply(ctx: Context, input: Config): void {
     return {
       ...resolved,
       sections,
-      tools: resolved.tools.filter(schema => visibleNames.has(schema.name)),
     }
   }, { prepend: true })
 
@@ -1350,7 +1458,10 @@ export function apply(ctx: Context, input: Config): void {
   }, { prepend: true })
 
   ctx.on('agent/inbox/claimed', ({ agent, turn }) => {
-    if (config.mode === 'dynamic') prepareDynamicState(agent, turn)
+    // Preparing before assembly keeps a live `alwaysVisible` change ahead of the
+    // tool snapshot this turn starts with.
+    if (config.mode === 'stable-proxy') prepareStableState(agent)
+    else prepareDynamicState(agent, turn)
   }, { prepend: true })
 
   ctx.on('agent/pre-step', async ({ agent, turn }, next): Promise<PreStepDecision> => {

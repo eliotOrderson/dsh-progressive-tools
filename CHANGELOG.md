@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-11
+
+### Fixed
+
+- The deferred catalog no longer collapses after a registry change: a rebuild
+  now lifts the stable restriction before reading the tool view, so
+  `tool_search` keeps finding deferred tools for the rest of the session.
+- `tool_dispatch` resolves a deferred tool through the agent's scope chain, so
+  tools an agent preset registers in an ancestor scope execute instead of
+  failing as "no longer registered".
+
+### Added
+
+- `pnpm run cache-report [session-id]` reads durable session logs and reports
+  per-step provider cache hits plus every request-header transition, so a tool
+  surface change can be measured against real usage instead of assumed.
+- A management page on the plugin's own entry in **Plugins**: every tool of the
+  current composition is listed under **enabled** and **not enabled**, and each
+  switch saves `alwaysVisible` through the profile's configuration editor, so
+  the user layer no longer needs a hand edit. Turning a tool off moves it into
+  the on-demand catalog; `tool_search` and `tool_dispatch` still reach it. The
+  Host provides `progressiveTools/catalog` for the live inventory, unioned
+  across the global registry and every scope in each live agent's chain so
+  preset-mounted tools appear, plus `progressiveTools/setVisible`, which saves
+  through `ctx.configEditor.edit()` into the profile's own layer. `alwaysVisible`
+  is volatile, so a save is committed into the running plugin instead of
+  restarting it and the next request reassembles the stable surface. The browser
+  half registers into `plugins.bundle.config`.
+
 ## [0.7.0] - 2026-09-29
 
 ### Changed
@@ -201,7 +230,8 @@ prefix is byte-stable again from the second request onward.
 - Bundle manifest, GitHub source-install build path, documentation, tests, and
   continuous integration.
 
-[Unreleased]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.5.0...v0.5.1

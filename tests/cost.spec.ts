@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { assembleContextFor, emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -11,6 +12,8 @@ import { definitionFingerprint, definitionStillVisible, fullDefinitionId } from 
 import { summarizeGroup } from '../src/evaluate.js'
 import * as ProgressiveTools from '../src/index.js'
 import type { Config as ProgressiveConfig } from '../src/index.js'
+import { executeOne } from './support/execute-one.js'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 
 const signal = new AbortController().signal
 
@@ -31,6 +34,7 @@ async function setup(overrides: ProgressiveConfig = {}, tools: ReturnType<typeof
   const ctx = new Context()
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeExecutor)
   for (const tool of tools) ctx.tools.register(tool)
   for (const name of ['browser_open', 'browser_click', 'db_query']) {
     if (ctx.tools.get(name) === undefined) ctx.tools.register(textTool(name))
@@ -47,6 +51,7 @@ async function setup(overrides: ProgressiveConfig = {}, tools: ReturnType<typeof
   await ctx.plugin(Object.assign((inner: Context) => {
     Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
   }, { inject: ['tools', 'systemPrompt'] }))
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
   return { ctx, agent }
 }
 
@@ -55,7 +60,7 @@ async function assemble(ctx: Context, agent: Agent) {
 }
 
 async function execute(ctx: Context, agent: Agent, name: string, argumentsValue: unknown, callId: string) {
-  return ctx.tools.execute({
+  return executeOne(ctx, {
     signal,
     callId: ToolCallId(callId),
     name,
@@ -204,6 +209,7 @@ describe('search and dispatch cost', () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeExecutor)
     ctx.tools.register(defineTool({
       name: 'browser_open',
       description: 'Open',
@@ -226,6 +232,7 @@ describe('search and dispatch cost', () => {
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
     }, { inject: ['tools', 'systemPrompt'] }))
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
     await assemble(ctx, agent)
     await execute(ctx, agent, 'tool_search', { query: 'browser' }, 'blocks-search')
     const opened = await execute(ctx, agent, 'tool_dispatch', { name: 'browser_open', arguments: {} }, 'blocks-open')
@@ -276,6 +283,7 @@ describe('search and dispatch cost', () => {
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(outsider, { id: other.id, session: other, ctx: createScope(inner, outsider).ctx })
     }, { inject: ['tools', 'systemPrompt'] }))
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
     const blocked = await execute(ctx, outsider, 'tool_result_read', { ref, mode: 'full' }, 'budget-other')
     expect(blocked.isError).toBe(true)
   })

@@ -1,7 +1,7 @@
 # Cost-optimization status
 
 Checked against the current worktree before implementation. Plugin version
-`0.7.0`. Host peers are pinned to `0.2.0-rc.1`. The installed host packages
+`0.8.0`. Host peers are pinned to `0.2.2-rc.5`. The installed host packages
 expose tool execution, rendering, presentation metadata, and
 `tools/ptc-dispatch-log`. That last event changes only the durable log copy.
 This checkout does not ship a public result-spill service the plugin can call.

@@ -1,6 +1,6 @@
 # Documentation map
 
-Release baseline: plugin `0.7.0`, host runtime `0.2.0-rc.1`.
+Release baseline: plugin `0.8.0`, host runtime `0.2.2-rc.5`.
 
 | Your task | Start here |
 | --- | --- |

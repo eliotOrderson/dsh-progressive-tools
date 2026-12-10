@@ -172,27 +172,28 @@ S1–S7 的任务质量没有回退。100 轮 S8 的打分过严：只要搜索 
 - 从顶层结果和 Code Mode 日志恢复已发现工具。
 - 可选 Skill 到工具族的发现联动。
 - 保留 `dynamic` 兼容模式，供必须动态暴露原生 schema 的场景使用。
+- 插件自己的页面里有管理页：工具分为“已启用”和“未启用”，每个开关通过 profile 的配置编辑器保存 `alwaysVisible`。
 - Cordis effect 完整可逆，支持卸载和配置重载。
 
 ## 运行时兼容性
 
-`0.7.0` 版本适配运行时 `0.2.0-rc.1`，核心 peer 依赖固定到该验证版本，
+`0.8.0` 版本适配运行时 `0.2.2-rc.5`，核心 peer 依赖固定到该验证版本，
 不承诺兼容旧运行时或后续预发布版本。安装时固定下面的 npm 版本，避免装到后续发布。
 已经留在稳定工具面上的工具会保留宿主的 `deferLoading` 标记。延迟目录中的工具
-仍然不会进入组装后的请求：不支持工具更新的路由会把该标记展开成完整 schema。
+仍然不会进入组装后的请求：Agent 作用域的工具视图被限制在稳定面上。当前 checkout 用本地路径（`link:`）安装，`0.8.0` 尚未发布到 npm。
 
 ## 安装
 
 从官方 npm 源把插件加入 Harness profile：
 
 ```sh
-dsh plugin --profile web add npm:@everclear077/dsh-progressive-tools@0.7.0
+dsh plugin --profile web add npm:@everclear077/dsh-progressive-tools@0.8.0
 ```
 
 Harness 会用当前 npm 源解析这个 `npm:` 说明。镜像源没有这个包时，改用官方源安装：
 
 ```sh
-npm install @everclear077/dsh-progressive-tools@0.7.0 --registry https://registry.npmjs.org
+npm install @everclear077/dsh-progressive-tools@0.8.0 --registry https://registry.npmjs.org
 ```
 
 包名是 `@everclear077/dsh-progressive-tools`。无作用域的 `dsh-progressive-tools`
@@ -311,10 +312,17 @@ dsh --profile web --dump-config
 [渐进式披露模型](./docs/progressive-disclosure.md)进一步说明 Skills、工具定义、
 执行层和供应方能力边界之间的关系。
 
+## 在插件页面管理工具
+
+打开 **插件**，进入本插件自己的条目。页面按 **已启用** 和 **未启用** 两组列出当前组合里的全部工具（包括 agent preset 按 agent 挂载的工具），每个开关都通过 profile 的配置编辑器写入 `alwaysVisible`。关闭一个工具只是把它移入按需目录：模型仍可用 `tool_search` 找到它，并通过 `tool_dispatch` 调用。`tool_search`、`tool_dispatch` 和 `tool_result_read` 固定可用，不能关闭。
+
+保存会把列表写成明确的名字并立即生效，无需重启插件；下一次请求使用新的工具面，和手工改文件一样，这一次前缀缓存会失效。改写规则见[配置参考](./docs/configuration.md#manage-tools-from-the-plugin-page)。
+
 ## 执行与安全语义
 
-稳定模式在官方 `system-prompt/assemble` 边界过滤最终请求，不改变注册表本身。
-如果直接调用被延迟的工具名，单调工具 guard 会拒绝它。`tool_dispatch` 使用
+稳定模式收窄 Agent 作用域的工具视图，不改组合本身：注册表仍然注册全部
+工具，由 `tools.restrict()` 决定哪些进入模型请求，因此直接调用被延迟的
+工具名会被单调工具 guard 拒绝。`tool_dispatch` 使用
 原 Agent、取消信号、根调用标识、真实工具名和参数创建嵌套执行，因此真实
 工具仍会经过 DSH 的完整策略链。
 
@@ -337,10 +345,13 @@ dsh --profile web --dump-config
 ```sh
 pnpm install
 pnpm run check
+pnpm run cache-report <session-id>   # 从真实会话统计 provider 缓存命中
 ```
 
 测试包含真实 AgentLoop 请求捕获，验证首个请求已经精简，并验证搜索后
-`tools` 数组和系统文本完全不变。
+`tools` 数组和系统文本完全不变。`pnpm run cache-report` 用真实测量补充
+这部分：读取持久会话日志，输出每一步的缓存命中率和 request header 变化，
+用实际使用数据验证工具面变化是否破坏了前缀缓存，而不是靠假设。
 
 实现依据官方的[架构参考](https://deepseek-harness.github.io/deepseek-harness/reference/)、
 [系统提示子系统](https://deepseek-harness.github.io/deepseek-harness/reference/subsystems/system-prompt)、

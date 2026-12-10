@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { assembleContextFor, emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -9,6 +10,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { buildBaselineReport, markSize } from '../src/baseline.js'
 import * as ProgressiveTools from '../src/index.js'
+import { executeOne } from './support/execute-one.js'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 
 const signal = new AbortController().signal
 const body = 'payload '.repeat(1_500)
@@ -17,6 +20,7 @@ async function measure(legacyResults: boolean): Promise<{ value: string; content
   const ctx = new Context()
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeExecutor)
   ctx.tools.register(defineTool({
     name: 'browser_open',
     description: 'Open a page',
@@ -36,15 +40,16 @@ async function measure(legacyResults: boolean): Promise<{ value: string; content
   await ctx.plugin(Object.assign((inner: Context) => {
     Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
   }, { inject: ['tools', 'systemPrompt'] }))
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
   await ctx.systemPrompt.assemble({ scope: agent, agent, signal })
-  await ctx.tools.execute({
+  await executeOne(ctx, {
     signal,
     callId: ToolCallId('search'),
     name: 'tool_search',
     arguments: { query: 'browser_open' },
     agent,
   })
-  const dispatched = await ctx.tools.execute({
+  const dispatched = await executeOne(ctx, {
     signal,
     callId: ToolCallId('dispatch'),
     name: 'tool_dispatch',

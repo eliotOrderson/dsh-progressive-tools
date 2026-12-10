@@ -1,7 +1,7 @@
 # DSH Progressive Tools
 
 [![CI](https://github.com/everclear077/dsh-progressive-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/everclear077/dsh-progressive-tools/actions/workflows/ci.yml)
-[![version](https://img.shields.io/badge/version-0.7.0-blue.svg)](./CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.8.0-blue.svg)](./CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
 Cache-stable progressive tool discovery for DeepSeek Harness. The default mode
@@ -198,6 +198,9 @@ set.
   the stored original. This stays off unless enabled.
 - Optional `profile: coding`, `profile: auto`, and `autoloadMaxTools`. None of
   these change the default frozen surface.
+- A management page on the plugin's own entry in **Plugins**: tools are split
+  into enabled and not enabled, and each switch saves `alwaysVisible` through
+  the profile's configuration editor.
 - Monotonic guard that rejects direct calls to deferred tools and permits only
   dispatcher-owned nested execution trees.
 - Support for inherited and agent-scoped tools.
@@ -210,12 +213,13 @@ set.
 ## Requirements
 
 - Node.js `^22.19.0` or `>=24.0.0`
-- Host runtime `0.2.0-rc.1` (exact tested core peer versions)
+- Host runtime `0.2.2-rc.5` (exact tested core peer versions)
 - pnpm for source installation and development
+- This checkout installs from a local path (`link:`); `0.8.0` is not on npm yet
 
 ## Runtime compatibility
 
-Version `0.7.0` targets runtime `0.2.0-rc.1`. Core peer versions are
+Version `0.8.0` targets runtime `0.2.2-rc.5`. Core peer versions are
 pinned to that tested release; older runtimes and later prereleases are not
 covered. Install the pinned npm version below so a profile does not float to
 a later release. Host `deferLoading` stays on tools that are already on the
@@ -227,13 +231,13 @@ routes without tool updates would otherwise send those schemas in full.
 Add the package to a Harness profile from the official npm registry:
 
 ```sh
-dsh plugin --profile web add npm:@everclear077/dsh-progressive-tools@0.7.0
+dsh plugin --profile web add npm:@everclear077/dsh-progressive-tools@0.8.0
 ```
 
 Harness resolves that `npm:` spec with the active npm registry. Use the official registry when a mirror does not have this package:
 
 ```sh
-npm install @everclear077/dsh-progressive-tools@0.7.0 --registry https://registry.npmjs.org
+npm install @everclear077/dsh-progressive-tools@0.8.0 --registry https://registry.npmjs.org
 ```
 
 The package name is `@everclear077/dsh-progressive-tools`. The unscoped name
@@ -363,13 +367,31 @@ unconventional names), and the migration notes for `dynamic` mode. The
 [progressive disclosure model](./docs/progressive-disclosure.md) maps Skills,
 exact tool definitions, execution, and provider capability gaps.
 
+## Manage tools in the plugin page
+
+Open **Plugins**, then the plugin's own entry. The page lists every tool of the
+current composition, including tools an agent preset mounts per agent, under
+**Enabled** and **Not enabled**, and each switch
+writes `alwaysVisible` through the profile's configuration editor. Turning a
+tool off moves it into the on-demand catalog: the model still finds it with
+`tool_search` and calls it through `tool_dispatch`. `tool_search`,
+`tool_dispatch`, and `tool_result_read` stay fixed.
+
+A save rewrites the list explicitly and applies without restarting the plugin:
+the next request assembles with the new surface, so expect the same one-time
+prefix-cache reset as a hand edit. See
+[configuration](./docs/configuration.md#manage-tools-from-the-plugin-page) for
+the exact rewrite rule.
+
 ## Execution and security semantics
 
-Stable mode filters the authoritative prompt assembly instead of changing the
-registry view. A direct call to a deferred name is then denied by a monotonic
-tool guard. `tool_dispatch` creates a nested execution with the original agent,
-signal, root call identity, arguments, and real tool name, so normal DSH policy
-continues to apply to that real tool.
+Stable mode narrows the agent-scoped tool view instead of editing the
+composition: the registry still registers every tool, and
+`tools.restrict()` decides which of them reach the model, so a direct call to
+a deferred name is denied by a monotonic tool guard. `tool_dispatch` creates a
+nested execution with the original agent, signal, root call identity,
+arguments, and real tool name, so normal DSH policy continues to apply to that
+real tool.
 
 The guard is a routing invariant, not a replacement for approval or sandbox
 policy. Security-sensitive deployments should keep their existing controls
@@ -394,11 +416,15 @@ enabled.
 ```sh
 pnpm install
 pnpm run check
+pnpm run cache-report <session-id>   # provider cache hits from a real session
 ```
 
 The test suite includes a real AgentLoop request test that captures the first
 wire-ready tool array and verifies that discovery leaves both tools and system
-text unchanged.
+text unchanged. `pnpm run cache-report` complements it with measured provider
+cache behavior: it reads durable session logs and reports per-step cache hits
+plus every request-header transition, so a surface change can be checked
+against real usage instead of assumed.
 
 The implementation follows the public references for
 [architecture](https://deepseek-harness.github.io/deepseek-harness/reference/),

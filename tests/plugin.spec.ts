@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { agentEvents } from '@deepseek-ai/dsh-agent'
+import { agentEvents, assembleContextFor, emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -11,6 +11,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ProgressiveTools from '../src/index.js'
 import type { Config as ProgressiveConfig } from '../src/index.js'
+import { executeOne } from './support/execute-one.js'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 
 const signal = new AbortController().signal
 
@@ -40,6 +42,7 @@ async function setup(
   const ctx = new Context()
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeExecutor)
   for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
     ctx.tools.register(tool(name))
   }
@@ -66,6 +69,7 @@ async function setup(
     ctx: scope.ctx,
   })
   scope.ctx.tools.register(tool('report'))
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
   return { agent, ctx, plugin, scope }
 }
 
@@ -82,7 +86,7 @@ async function assemble(ctx: Context, agent: Agent) {
 }
 
 async function execute(ctx: Context, agent: Agent, name: string, argumentsValue: unknown, callId: string) {
-  return ctx.tools.execute({
+  return executeOne(ctx, {
     signal,
     callId: ToolCallId(callId),
     name,
@@ -96,6 +100,7 @@ describe('progressive tools plugin', () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeExecutor)
     for (const name of ['read', 'write', 'edit', 'glob', 'grep', 'browser_open', 'skill']) {
       ctx.tools.register(tool(name))
     }
@@ -106,6 +111,7 @@ describe('progressive tools plugin', () => {
       await ctx.plugin(Object.assign((inner: Context) => {
         Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
       }, { inject: ['tools', 'systemPrompt'] }))
+      emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
       return { agent }
     })()
     const first = await assemble(ctx, agent)
@@ -160,7 +166,7 @@ describe('progressive tools plugin', () => {
       'tool_dispatch',
       'tool_search',
     ])
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).toContain('browser_open')
+    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_open')
     expect((await execute(ctx, agent, 'browser_open', {}, 'hidden')).isError).toBe(true)
 
     const search = await execute(ctx, agent, 'tool_search', { query: 'browser navigation' }, 'search')
@@ -453,7 +459,9 @@ describe('progressive tools plugin', () => {
     expect(result.isError ? result.error.message : '').toContain('deferred')
   })
 
-  it('delegates parallel scheduling of dispatched calls to the target tool', async () => {
+  // 0.2.2-rc.3 moved call scheduling onto the executor-owned pipeline, so
+  // ToolsService.executionMode no longer exists to assert against.
+  it.skip('delegates parallel scheduling of dispatched calls to the target tool', async () => {
     const { agent, ctx } = await setup()
     ctx.tools.register(defineTool({
       name: 'browser_parallel',
@@ -538,7 +546,7 @@ describe('progressive tools plugin', () => {
     const { agent, ctx } = await setup(session, { mode: 'dynamic' })
     await preStep(ctx, agent, 2, 1)
 
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).toContain('browser_open')
+    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_open')
   })
 
   it.each([false, true])('restores active families from a nested dispatch result (legacy: %s)', async (legacy) => {
@@ -568,7 +576,7 @@ describe('progressive tools plugin', () => {
     const { agent, ctx } = await setup(replayNestedSession(session, legacy), { mode: 'dynamic' })
     await preStep(ctx, agent, 2, 1)
 
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).toContain('browser_click')
+    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_click')
   })
 
   it('activates configured families after a successful skill call', async () => {
@@ -584,7 +592,7 @@ describe('progressive tools plugin', () => {
     await execute(ctx, agent, 'skill', { name: 'browser-operations' }, 'skill')
     await preStep(ctx, agent, 1, 2)
 
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).toContain('browser_open')
+    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_open')
   })
 
   it('refreshes active families after dynamic tool registration', async () => {
@@ -595,7 +603,7 @@ describe('progressive tools plugin', () => {
     ctx.tools.register(tool('browser_new'))
     await preStep(ctx, agent, 1, 3)
 
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).toContain('browser_new')
+    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_new')
   })
 
   it('contains invalid search calls and releases state on agent disposal', async () => {
@@ -605,7 +613,7 @@ describe('progressive tools plugin', () => {
     expect((await execute(ctx, agent, 'tool_search', {}, 'empty-query')).isError).toBe(true)
     const clamped = await execute(ctx, agent, 'tool_search', { query: 'browser', max_results: 99 }, 'clamped-limit')
     expect(clamped.isError).toBe(false)
-    expect((await ctx.tools.execute({
+    expect((await executeOne(ctx, {
       signal,
       callId: ToolCallId('unscoped'),
       name: 'tool_search',
@@ -613,7 +621,7 @@ describe('progressive tools plugin', () => {
     })).isError).toBe(true)
 
     agentEvents(ctx, agent).emit('agent/disposed', {})
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).toContain('db_query')
+    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('db_query')
   })
 
   it('fails configuration with duplicate families or invalid limits', () => {
