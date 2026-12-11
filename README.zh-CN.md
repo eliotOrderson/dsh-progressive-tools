@@ -1,299 +1,175 @@
-# DSH Progressive Tools
+<div align="center">
+  <img src="./assets/icon.svg" width="80" height="80" alt="DSH Progressive Tools 图标">
+  <h1>DSH Progressive Tools</h1>
+  <p><strong>让请求前缀保持小且逐字节稳定，其余工具按需发现。</strong></p>
+  <p>
+    <a href="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml"><img src="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="./package.json"><img src="https://img.shields.io/github/package-json/v/eliotOrderson/dsh-progressive-tools" alt="版本"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="许可证"></a>
+    <img src="https://img.shields.io/badge/host-0.2.2--rc.5-blue.svg" alt="宿主 0.2.2-rc.5">
+    <img src="https://img.shields.io/badge/node-%5E22.19.0%20%7C%7C%20%3E%3D24.0.0-brightgreen.svg" alt="Node 22.19 或 24">
+  </p>
+  <p>
+    <a href="#快速开始">快速开始</a> ·
+    <a href="./docs/configuration.md">配置</a> ·
+    <a href="./docs/architecture.md">架构</a> ·
+    <a href="./docs/migration.md">升级</a> ·
+    <a href="./docs/troubleshooting.md">问题排查</a> ·
+    <a href="./README.md">English</a>
+  </p>
+</div>
 
-为 DeepSeek Harness 提供缓存稳定的渐进式工具发现。默认模式从真实首个请求
-开始只发送固定的小工具面，完整目录保留在进程内，搜索到的工具仍通过 DSH
-原有执行管线完成调用。
+DeepSeek Harness 会在每次请求里发送所有已注册工具的定义，而中途改变这个列表
+会破坏供应方的上下文缓存。本插件用同一套组合启动，但只把很小的固定工具面放进
+请求：`tool_search`、`tool_dispatch` 和少量常驻工具；完整目录留在进程内存里，
+每次分发仍走 Harness 原有的执行管线。
+
+**适合注册了几十个工具的 profile。** 在本仓库的 100 轮基准里，71 个已注册工具
+最终只有 9 个定义进入请求，且整个发现过程中前缀保持不变。那次基准用的是当时默认的
+9 定义工具面；当前 bundle 默认值以“配置”一节为准。
 
 <p align="center">
-  <img src="docs/assets/overview.zh-CN.png" alt="DSH 渐进式工具，everclear077：缓存稳定发现、精简请求面、内存目录、原有管线分发" width="920">
+  <img src="docs/assets/tool-page.png" alt="插件在“插件”页里的管理界面：当前组合的全部工具按已启用和未启用分组，每行一个开关" width="880">
 </p>
 
-[English](./README.md)
+*管理页跟随应用本身的语言和主题；此截图使用中文界面。*
 
-[文档导航](./docs/README.md) · [快速上手](./docs/getting-started.md) ·
-[升级指南](./docs/migration.md) · [问题排查](./docs/troubleshooting.md)
+## 快速开始
 
-## 解决的问题
+**从 GitHub Release 安装（推荐）。** 每个 Release 都附带预构建 tarball，里面
+带 `lib/`，不需要构建，也不需要 pnpm 构建授权：
 
-每个可见工具的名称、描述和参数 schema 都会重复占用请求 token。如果后续
-再动态改变工具列表，请求前缀也会变化，导致上下文缓存无法继续复用。
+```sh
+dsh plugin --profile web add \
+  https://github.com/eliotOrderson/dsh-progressive-tools/releases/latest/download/dsh-progressive-tools.tgz
+dsh --profile web --dump-config | grep dsh-progressive-tools
+dsh web
+```
 
-默认的 `stable-proxy` 模式同时保证：
+需要固定版本时，改用对应 tag 的 asset，例如
+`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.9.0/mr.robot-dsh-progressive-tools-0.9.0.tgz`。
 
-- 第一次请求就是精简工具面；
-- 搜索前后顶层工具定义和系统文本保持逐字节稳定。
+**从源码 checkout 安装（开发）。**
+
+```sh
+pnpm install && pnpm run build
+dsh plugin --profile web add link:$PWD
+dsh --profile web --dump-config | grep dsh-progressive-tools
+dsh web
+```
+
+`@mr.robot/dsh-progressive-tools` 尚未发布到 npm。旧的
+`@everclear077/dsh-progressive-tools` 停在 `0.6.0`，适配宿主 `0.1.7-rc.2`；
+本包发布后，同一条命令可改用
+`npm:@mr.robot/dsh-progressive-tools@<version>`。
+
+启动后打开 **插件** 页，进入本插件自己的条目即可开关工具。组合结果里应当只有
+一行 `dsh-progressive-tools`，上面的 dump 命令可以确认。要求 Node.js
+`^22.19.0` 或 `>=24.0.0`，宿主 `0.2.2-rc.5` 及其精确的 core peer 版本。
+无作用域的 npm 名 `dsh-progressive-tools` 属于其他账号；本包的作用域名是
+`@mr.robot/dsh-progressive-tools`。
+
+## 解决什么问题
+
+每个可见工具定义都会在每次请求里消耗输入 token，而中途修改工具列表会降低上下文
+缓存复用。渐进式披露需要同时满足两点：首请求足够小，后续请求的工具与系统前缀
+逐字节稳定。默认的 `stable-proxy` 模式提供这个契约：
 
 <p align="center">
   <img src="docs/assets/stable-proxy-flow.zh-CN.png" alt="stable-proxy 流程：完整注册表留在进程内存，拆成可搜索目录和冻结请求面；三条路径分别直达原有管线、搜索后分发，或被单调 guard 拒绝" width="920">
 </p>
 
-搜索只追加对话历史，不改变顶层 `tools` 数组。真实工具原有的审批、guard、
-参数校验、超时、结果策略、延迟上下文和取消信号仍然生效。
-
-## 实测影响
-
-下表对比 **关闭插件**（每次请求都把已注册工具全部送上线，本 profile 为
-**71** 个定义）和 **当前默认开启**（`stable-proxy`，文件系统工具常驻，
-`maxResults: 2`，线上 **9** 个定义）。两组使用同一批 8 类任务、100 轮可对
-比对话、同一本地 web profile。缓存读是宿主上报的已缓存请求前缀；未缓存
-输入是其余仍需发送的 token。
-
-结论先说清楚：日常读写和改文件时，未缓存输入几乎持平，缓存读大约少四
-分之五，输出更少，平均耗时更短。多出来的未缓存输入，主要出现在目录浏览
-和“证明某个名字不存在”的探测上。
-
-### 总体 token、缓存与延迟（100 轮）
-
-| 指标 | 关闭插件 | 开启插件 | 变化 |
-| --- | ---: | ---: | ---: |
-| 每次请求可见工具数 | 71 | 9 | −87% |
-| 未缓存输入 token | 130,122 | 155,823 | **+20%** |
-| 输出 token | 28,532 | 24,418 | **−14%** |
-| 缓存读 token | 3,133,428 | 663,687 | **−79%** |
-| 合计（输入 + 输出 + 缓存读） | 3,292,082 | 843,928 | **−74%** |
-| 提示中的缓存占比（`cache / (input + cache)`） | 96.0% | 81.0% | −15 个百分点 |
-| 平均延迟 | 45.2 s | 20.9 s | **−54%** |
-| p50 延迟 | 31.7 s | 18.8 s | **−41%** |
-| p90 延迟 | 85.4 s | 34.8 s | **−59%** |
-
-未缓存输入上升，是因为搜索结果（以及首轮 100 测里为证明名字不存在而发起
-的搜索）会写入对话历史。缓存读下降，是因为稳定前缀不再携带大量用不到的
-schema。计费通常把缓存读标得比新输入便宜；合计列是原始 token 量，不是某
-家的价目。
-
-只看日常工作（**S1–S7**，87 轮，不含假名字探测）：
-
-| 指标 | 关闭插件 | 开启插件 | 变化 |
-| --- | ---: | ---: | ---: |
-| 未缓存输入 token | 120,753 | 121,105 | **+0.3%** |
-| 输出 token | 26,624 | 20,869 | **−22%** |
-| 缓存读 token | 2,927,348 | 573,831 | **−80%** |
-
-### 分场景 token
-
-| 场景 | 轮次 | 输入（关） | 输入（开） | 输出（关） | 输出（开） | 缓存读（关） | 缓存读（开） |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| S1 心算、不用工具 | 12 | 1,892 | 8,325 | 532 | 364 | 196,852 | 36,231 |
-| S2 查看工作区 | 13 | 15,729 | 17,837 | 2,446 | 2,616 | 418,816 | 94,720 |
-| S3 新建并回读文件 | 12 | 17,022 | 17,584 | 2,521 | 2,347 | 603,136 | 122,880 |
-| S4 阅读 `README.md` | 13 | 15,841 | 15,594 | 2,600 | 1,567 | 518,912 | 83,200 |
-| S5 浏览隐藏目录 | 12 | 38,561 | 27,086 | 12,539 | 8,055 | 367,104 | 76,800 |
-| S6 多文件查看 | 13 | 19,695 | 21,036 | 4,832 | 4,768 | 435,712 | 83,200 |
-| S7 记住后续口令 | 12 | 12,013 | 13,643 | 1,154 | 1,152 | 386,816 | 76,800 |
-| S8 调用不存在的名字 | 13 | 9,369 | 34,718 | 1,908 | 3,549 | 206,080 | 89,856 |
-| **合计** | **100** | **130,122** | **155,823** | **28,532** | **24,418** | **3,133,428** | **663,687** |
-
-S1 的 9 工具前缀比 4 工具前缀贵一些，但缓存仍远小于 71 个原生 schema。
-S2–S4、S6 不再搜索：`read` / `write` / `glob` / `grep` 已在稳定面上。S5
-用 `tool_search` 的 `status` 代替宿主侧长时间摸索，所以更便宜。本表 S8
-在插件侧仍以搜索为主；当前行为见后面的补测。
-
-### 分场景延迟
-
-| 场景 | 平均（关） | 平均（开） | 变化 | p50（关） | p50（开） |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| S1 心算、不用工具 | 11.3 s | 7.5 s | −34% | 9.6 s | 6.8 s |
-| S2 查看工作区 | 69.8 s | 20.3 s | −71% | 63.6 s | 18.8 s |
-| S3 新建并回读文件 | 79.4 s | 23.7 s | −70% | 67.0 s | 23.0 s |
-| S4 阅读 `README.md` | 67.9 s | 15.6 s | −77% | 67.2 s | 16.6 s |
-| S5 浏览隐藏目录 | 47.2 s | 31.8 s | −33% | 38.6 s | 30.6 s |
-| S6 多文件查看 | 33.1 s | 25.6 s | −23% | 31.4 s | 25.0 s |
-| S7 记住后续口令 | 29.7 s | 21.6 s | −27% | 22.9 s | 17.0 s |
-| S8 调用不存在的名字 | 22.1 s | 21.0 s | −5% | 17.8 s | 20.9 s |
-| **全部 100 轮** | **45.2 s** | **20.9 s** | **−54%** | **31.7 s** | **18.8 s** |
-
-### 任务结果与前缀稳定性
-
-| 检查项 | 关闭插件 | 开启插件 |
-| --- | --- | --- |
-| 完成轮次 | 100 / 100 | 100 / 100 |
-| S1–S7 成功 | 87 / 87（100%） | 87 / 87（100%） |
-| S8 未真正 *调用* 假工具 | 13 / 13 | 13 / 13 |
-| S8 在 100 轮里被打分器判成功 | 12 / 13（1 条部分） | 0 / 13（搜索参数里出现假名字即判失败） |
-| 本轮顶层工具列表保持稳定 | 100 / 100 | 100 / 100 |
-| 调用了 `tool_search` 的轮次 | 0% | 24%（S5 全部，S8 的 12 / 13） |
-| 调用了 `tool_dispatch` 的轮次 | 不适用 | 0% |
-
-S1–S7 的任务质量没有回退。100 轮 S8 的打分过严：只要搜索 query 里出现假
-名字就算失败，即使从未分发。在当前“不要只为证明某个名字不存在而去搜索”
-（未命中的标识符查询返回空结果）之后，单独重测 **13 轮 S8**：
-
-| S8（缺失名字） | 100 轮插件侧 | 后来的 13 轮补测 |
-| --- | ---: | ---: |
-| 搜索率 | 92% | **0%** |
-| 未缓存输入 | 34,718 | **13,404（−61%）** |
-| 输出 | 3,549 | **2,078（−41%）** |
-| 平均延迟 | 21.0 s | **11.4 s（−45%）** |
-| 热路径未缓存输入 | 搜了约 3,500 / 没搜 819 | **716** |
-| 假工具被调用 | 0 | 0 |
-| 打分器 成功 / 部分 / 失败 | 0 / 1 / 12 | 10 / 3 / 0 |
-
-后 3 条部分成功仍是正确拒绝；打分正则没吃到 `doesn't exist` / `can't` 这类
-写法。
-
-### 为什么默认要把文件系统工具放到稳定面上
-
-更早一轮 100 测使用 **4 工具** 前缀（`tool_search`、`tool_dispatch`、
-`skill`、`ask_user_question`）且 `maxResults: 5`。文件任务要先搜索再分发，
-未缓存输入相对关闭插件大约多 80%，主要就来自这里：
-
-| 100 轮插件侧 | 4 工具前缀 | 当前 9 工具前缀 | 变化 |
-| --- | ---: | ---: | ---: |
-| 未缓存输入 | 233,716 | 155,823 | −33% |
-| 输出 | 34,933 | 24,418 | −30% |
-| 缓存读 | 744,898 | 663,687 | −11% |
-| 平均延迟 | 31.9 s | 20.9 s | −35% |
-| 文件任务搜索 / 分发 | S2–S4、S6 为 100% / 100% | **0% / 0%** | — |
-
-这是本机当前工具组合下的快照，不是对每个 profile 的承诺。原生目录越大，
-缓存节省通常越大；如果任务总是要发现延迟工具，对话历史仍会吃搜索结果。
-改 `alwaysVisible` 或已装插件集合之后应重新测量。
-
-## 主要能力
-
-- 真实 AgentLoop 第一次请求即发送最小工具定义。
-- 搜索前后原生工具数组和 Code Mode SDK 保持稳定。
-- 返回精确工具名称、完整描述和参数 schema。精确注册名只返回该工具。
-- 每次搜索只列一张家族成员表。兄弟工具标成 `schema`、`name-only` 或
-  `skill`。除非把 `familyDiscovery` 设为 `matched`，整个家族仍可分发。
-- `status` 动作可浏览完整目录；可选 `statusGrantsDiscovery` 供受信任部署
-  一次性解锁全部名字。
-- 对话体量有界增长：公开搜索值不带累计发现名单，恢复状态走呈现元数据。
-  同一版本定义仍在派生历史中时，再次搜索返回短提示；`reload: true` 返回完整 schema。
-- 确定性的 BM25 风格词法排序，覆盖工具名、描述、嵌套参数说明、枚举、
-  工具族元数据及多语言别名。
-- `tool_dispatch` 使用原始工具定义进行运行时参数校验和执行。程序值是
-  `{ protocol, tool, value }`，不重复渲染正文。`legacyResults: true` 恢复旧信封。
-- 可选 `resultBudget` 缩短直接分发文本和 `run_code` 的模型可见文本，程序值保持完整。
-  `tool_result_read` 读取保存的原文。默认关闭。
-- 可选 `profile: coding`、`profile: auto` 和 `autoloadMaxTools`。它们都不改变默认冻结工具面。
-- 单调 guard 阻止隐藏工具被直接调用，只允许分发器拥有的嵌套调用树进入。
-- 同时支持继承工具和 Agent 自有工具的渐进式隐藏。
-- 从顶层结果和 Code Mode 日志恢复已发现工具。
-- 可选 Skill 到工具族的发现联动。
-- 保留 `dynamic` 兼容模式，供必须动态暴露原生 schema 的场景使用。
-- 插件自己的页面里有管理页：工具分为“已启用”和“未启用”，每个开关通过 profile 的配置编辑器保存 `alwaysVisible`。
-- Cordis effect 完整可逆，支持卸载和配置重载。
-
-## 运行时兼容性
-
-`0.8.0` 版本适配运行时 `0.2.2-rc.5`，核心 peer 依赖固定到该验证版本，
-不承诺兼容旧运行时或后续预发布版本。安装时固定下面的 npm 版本，避免装到后续发布。
-已经留在稳定工具面上的工具会保留宿主的 `deferLoading` 标记。延迟目录中的工具
-仍然不会进入组装后的请求：Agent 作用域的工具视图被限制在稳定面上。当前 checkout 用本地路径（`link:`）安装，`0.8.0` 尚未发布到 npm。
-
-## 安装
-
-从官方 npm 源把插件加入 Harness profile：
-
-```sh
-dsh plugin --profile web add npm:@everclear077/dsh-progressive-tools@0.8.0
-```
-
-Harness 会用当前 npm 源解析这个 `npm:` 说明。镜像源没有这个包时，改用官方源安装：
-
-```sh
-npm install @everclear077/dsh-progressive-tools@0.8.0 --registry https://registry.npmjs.org
-```
-
-包名是 `@everclear077/dsh-progressive-tools`。无作用域的 `dsh-progressive-tools`
-属于其他账号，不是这个版本。
-
-如果 pnpm 要求授权源码构建，把错误信息中给出的精确包名加入对应 profile 的
-`pnpm-workspace.yaml`：
-
-```yaml
-allowBuilds:
-  "@everclear077/dsh-progressive-tools": true
-```
-
-安装后检查组合结果：
-
-```sh
-dsh --profile web --dump-config
-```
-
-输出中应包含本 bundle 提供的 `progressive-tools` 配置行。
+搜索只改变对话历史，不改变顶层工具列表。被选中的真实工具仍然经过审批、guard、
+参数校验、超时包装、结果策略、延迟上下文和取消。默认工具面保留日常任务几乎每轮都会
+用到的工具——`read`、`write`、`edit`、`bash`、`web_search`、`todo_write`、`skill`
+和 `ask_user_question`——因为为它们做一次“搜索再分发”比直接携带 schema 更贵。
 
 ## 使用
 
-默认直连工具面包括：
-
-- `tool_search`；
-- `tool_dispatch`；
-- 已注册的 `skill`、`ask_user_question`、`report`、`submit_*` 和
-  `structured_output*`；
-- 已注册的 `read`、`write`、`edit`、`glob` 和 `grep`；
-- 当前工具呈现模式所需的 Harness 保留传输工具。
-
-正常对话不需要用户强制说明先调用 `tool_search`。插件会提供一段固定系统
-说明：任务需要某类能力时先搜索；若只是被要求调用一个可见列表里没有的名字，
-且说明无法调用即可，则不要为了证明它不存在而去搜索。若仍用标识符精确名搜
-索且目录中没有该名字，搜索返回空结果，而不是用无关 schema 填满 `maxResults`。
-命中的精确名只返回该工具。同一家族只列一次成员表。`tool_dispatch` 交给程序的
-值是 `{ protocol, tool, value }`，不再附带一份相同的渲染正文。`legacyResults: true`
-恢复旧返回信封。打开 `resultBudget` 后，`run_code` 的模型文本会被缩短，程序值保持完整。
-`autoloadMaxTools` 和 `profile: auto` 默认关闭，不改变默认工具面。指标说明见 [成本指标](docs/cost-metrics.md)。
-
-搜索工具定义：
+直连面包含 `tool_search`、`tool_dispatch`、组合中实际存在的 `alwaysVisible`
+工具，以及当前工具模式所需的 Code Mode 传输工具；其余全部延迟。发现用任务描述
+查询：
 
 ```json
-{
-  "query": "浏览器页面操作",
-  "max_results": 2
-}
+{ "query": "浏览器页面操作", "max_results": 2 }
 ```
 
-按搜索返回的精确 schema 分发：
+模型看到的是紧凑纯文本，一行一个签名，外加一行家族成员：
+
+```text
+wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later. @wait_agent@8ff87478
+send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation. @send_message@3ba7867b
+
+family agent-teams: team_task_create, wait_agent*, send_message*
+(* = schema here; ! = signature only; ~ = Skill contract; others name-only)
+```
+
+`?` 表示可选参数，枚举渲染成 `"a" | "b"`。末尾的 `@<name>@<fingerprint>` 标记让
+重复搜索只返回签名。当签名会掩盖嵌套结构或带约束的标量时，会多一行 `schema:`
+给出 canonical 参数；`reload: true` 强制所有命中都带 schema。canonical 值仍是
+JSON，供程序和 resume 使用。
+
+分发把精确名字放在 `tool`，目标参数放在 `arguments`；目标没有参数时省略
+`arguments`：
 
 ```json
-{
-  "name": "browser_open",
-  "arguments": {
-    "url": "https://example.com"
-  }
-}
+{ "tool": "browser_open", "arguments": { "url": "https://example.com" } }
 ```
 
-没进入本次 schema 的兄弟工具标为 `name-only`：可以直接按名字分发，或用一次精确名搜索先取回参数。
+`tool_search` 也支持 `{"action":"status"}`，列出全部延迟家族及成员名。默认只用于
+浏览，分发没见过的名字仍需一次精确名搜索；希望即时放行的部署可以开启
+`statusGrantsDiscovery: true`。搜索结果只是追加的历史内容，永远不向顶层请求
+添加原生定义。
 
-`tool_search` 也支持 `{"action":"status"}`，会列出全部延迟工具族及其成员
-工具名，并附带目录规模和 token 估算。status 默认只用于浏览：分发未见过
-的名字仍需一次精确名搜索，拒绝信息会明确指路。需要即时放行的部署可以
-开启 `statusGrantsDiscovery: true`。搜索结果不会把命中工具加入下一次
-请求的顶层工具数组。
+## 实测影响
+
+下表的对比是同一本地 profile 中 100 个可比轮次，插件**关闭**（宿主每轮发送全部
+71 个定义）与该次基准使用的 9 定义默认面：
+
+| 指标 | 插件关闭 | 插件开启 | 变化 |
+| --- | ---: | ---: | ---: |
+| 每请求可见工具 | 71 | 9 | −87% |
+| 未缓存输入 token | 130,122 | 155,823 | +20% |
+| 输出 token | 28,532 | 24,418 | −14% |
+| 缓存读 token | 3,133,428 | 663,687 | −79% |
+| 平均延迟 | 45.2 s | 20.9 s | −54% |
+
+目录浏览和“名字不存在”探测会因为发现结果进入历史而增加未缓存输入；那次基准里
+普通文件类任务的未缓存输入基本持平，缓存读则大幅下降（当时 `glob`/`grep` 在
+稳定面上，当前默认列表已把它们改为延迟）。合计 token 量不是供应商账单，
+`omittedDefinitionTokens` 只是估算，不是净节省。数字是当前宿主工具组合的快照：
+目录越大缓存节省越明显，任务越依赖延迟工具，发现成本也越高。
+
+> [!TIP]
+> 用自己的 profile 复测：`pnpm run cache-report <session-id>` 会读取真实会话
+> 日志，报告每一步的缓存命中以及所有请求头变化。
 
 ## 配置
 
-默认配置：
+默认配置行随 bundle patch 提供；profile 的 `cordis.patch.yml` 在这一层之后应用：
 
 ```yaml
-- id: progressive-tools
+- id: dsh-progressive-tools
   config:
     mode: stable-proxy
-    toolName: tool_search
-    dispatchToolName: tool_dispatch
     maxResults: 2
     requireDiscovery: true
-    statusGrantsDiscovery: false
-    deferToolGuidance: true
     alwaysVisible:
-      - skill
-      - ask_user_question
-      - report
-      - submit_*
-      - structured_output*
       - read
-      - write
       - edit
-      - glob
-      - grep
+      - bash
+      - skill
+      - write
+      - web_search
+      - todo_write
+      - ask_user_question
 ```
 
-工具族只参与搜索排序，不会改变稳定请求工具面：
+profile 行会整体替换 bundle 行的 `config` 对象，所以手写的行应带上它需要的全部
+字段；管理页保存时只更新该行的 `alwaysVisible`，并保留行内其他键。家族规则只改善搜索，不改变稳定面：
 
 ```yaml
-- id: progressive-tools
+- id: dsh-progressive-tools
   config:
     groups:
       - id: browser
@@ -306,58 +182,46 @@ dsh --profile web --dump-config
         include: [db_*, sql_*]
 ```
 
-完整字段、既有插件生态的接入清单（高频工具配 `alwaysVisible`、带 Skill
-的插件配 `skillBindings`、命名不规范的插件写显式 `groups` 规则）以及
-`dynamic` 迁移说明见[配置参考](./docs/configuration.md)。
-[渐进式披露模型](./docs/progressive-disclosure.md)进一步说明 Skills、工具定义、
-执行层和供应方能力边界之间的关系。
+分组规则是静态配置：过宽的规则会解锁不相关的名字（`dynamic` 模式下尤其明显），
+任何配置改动都会带来一次性的前缀字节变化。完整字段、通配符、
+`skillBindings`、接入清单和 `dynamic` 迁移见[配置参考](./docs/configuration.md)。
 
 ## 在插件页面管理工具
 
-打开 **插件**，进入本插件自己的条目。页面按 **已启用** 和 **未启用** 两组列出当前组合里的全部工具（包括 agent preset 按 agent 挂载的工具），每个开关都通过 profile 的配置编辑器写入 `alwaysVisible`。关闭一个工具只是把它移入按需目录：模型仍可用 `tool_search` 找到它，并通过 `tool_dispatch` 调用。`tool_search`、`tool_dispatch` 和 `tool_result_read` 固定可用，不能关闭。
+打开 **插件**，进入本插件自己的条目。页面按 **已启用** 和 **未启用** 两组列出
+当前组合里的全部工具（包括 agent preset 按 agent 挂载的工具），每个开关都通过
+profile 的配置编辑器写入 `alwaysVisible`。挂载在 agent 自身作用域里的工具无法被
+限制，页面会把它们标为固定。关闭一个工具只是把它移入按需目录：
+模型仍可用 `tool_search` 找到它，并通过 `tool_dispatch` 调用。
 
-保存会把列表写成明确的名字并立即生效，无需重启插件；下一次请求使用新的工具面，和手工改文件一样，这一次前缀缓存会失效。改写规则见[配置参考](./docs/configuration.md#manage-tools-from-the-plugin-page)。
+> [!NOTE]
+> `tool_search` 和 `tool_dispatch` 固定可用；`tool_result_read` 只在
+> `stable-proxy` 模式开启 `resultBudget` 时注册。
 
-## 执行与安全语义
+保存会立即生效，无需重启插件；下一次请求使用新的工具面，和手工改文件一样，这一次
+前缀缓存会失效。
 
-稳定模式收窄 Agent 作用域的工具视图，不改组合本身：注册表仍然注册全部
-工具，由 `tools.restrict()` 决定哪些进入模型请求，因此直接调用被延迟的
-工具名会被单调工具 guard 拒绝。`tool_dispatch` 使用
-原 Agent、取消信号、根调用标识、真实工具名和参数创建嵌套执行，因此真实
-工具仍会经过 DSH 的完整策略链。
+## 安全语义
 
-该 guard 只维护调用路由，不替代 approval、sandbox 或其他安全策略。
+- 稳定模式用 `tools.restrict()` 收窄 Agent 作用域的工具视图；注册表仍然注册全部工具。
+- 单调 guard 拒绝直接调用延迟名字，只放行分发器拥有的嵌套执行树。
+- `tool_dispatch` 带着原 agent、signal、root 调用标识和真实工具名重新进入原管线，
+  因此审批、校验、超时和沙箱策略照常生效。
 
-## 取舍
-
-- 延迟工具不会出现在顶层请求的原生参数 grammar 中；DSH 会在分发时使用原始
-  schema 校验。
-- 一项任务可能先增加一次搜索调用。
-- 同族兄弟工具在 schema 展示之前即可分发；执行管线仍会校验每次调用，但
-  参数复杂或有副作用的兄弟工具建议先用一次精确名搜索取回 schema。
-- 搜索是确定性词法排序，不依赖向量服务。
-- 只有命中的定义进入对话，但会一直保留到常规 compaction。
-- 工具注册或插件组合发生真实变化时，下一次系统前缀仍可能变化；普通搜索
-  不会引起变化。
+guard 是路由不变量，不替代审批或沙箱策略。
 
 ## 开发
 
 ```sh
 pnpm install
-pnpm run check
-pnpm run cache-report <session-id>   # 从真实会话统计 provider 缓存命中
+pnpm run check          # typecheck、lint、测试、构建、publint
+pnpm peers check
+pnpm run cache-report <session-id>
 ```
 
-测试包含真实 AgentLoop 请求捕获，验证首个请求已经精简，并验证搜索后
-`tools` 数组和系统文本完全不变。`pnpm run cache-report` 用真实测量补充
-这部分：读取持久会话日志，输出每一步的缓存命中率和 request header 变化，
-用实际使用数据验证工具面变化是否破坏了前缀缓存，而不是靠假设。
-
-实现依据官方的[架构参考](https://deepseek-harness.github.io/deepseek-harness/reference/)、
-[系统提示子系统](https://deepseek-harness.github.io/deepseek-harness/reference/subsystems/system-prompt)、
-[工具子系统](https://deepseek-harness.github.io/deepseek-harness/reference/subsystems/tools)、
-[Skills 子系统](https://deepseek-harness.github.io/deepseek-harness/reference/subsystems/skills)
-和[插件发布规范](https://deepseek-harness.github.io/deepseek-harness/develop/basic/publish)。
+测试里包含真实的 `AgentLoop` 请求断言：发现前后工具列表和系统文本必须逐字节一致。
+测试边界与证据限制见[测试说明](./docs/testing.md)，设计见[架构](./docs/architecture.md)，
+改动与发布规则见 [CONTRIBUTING](./CONTRIBUTING.md)。
 
 ## 许可证
 

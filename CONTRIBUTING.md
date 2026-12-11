@@ -1,43 +1,69 @@
 # Contributing
 
-Contributions are welcome through focused issues and pull requests.
-
-Start with the [documentation map](./docs/README.md). For agent-assisted work,
-follow the [development workflow](./docs/development-workflow.md) and the
-repository instructions in [AGENTS.md](./AGENTS.md).
+Contributions are welcome through focused issues and pull requests. Coding
+agents must also follow [AGENTS.md](./AGENTS.md).
 
 ## Development setup
 
-Requirements:
-
-- Node.js `^22.19.0` or `>=24.0.0`
-- pnpm 11
-- The exact host core versions declared in `package.json` (`0.2.2-rc.5` for this release)
+- Node.js `^22.19.0` or `>=24.0.0`, pnpm 11.
+- The exact host core versions in `package.json` (`0.2.2-rc.5` for this release).
 
 ```sh
 pnpm install
-pnpm run check
+pnpm run check          # typecheck, lint, tests, build, publint
 pnpm peers check
 ```
 
+Run `pnpm run check` before finishing. For changes that can affect the request
+prefix, also measure a real session with `pnpm run cache-report <session-id>`
+and compare steps with and without a `request/header` change.
+
 ## Change guidelines
 
-- Keep runtime behavior on public DeepSeek Harness services and events.
-- Preserve per-agent isolation and reversible Cordis cleanup.
-- Keep the tool-surface restriction and execution routing aligned. Any newly deferred path
-  must be covered by the monotonic routing guard and an end-to-end request test.
-- Add tests for behavior changes, including resume or unload behavior when
-  relevant.
-- Update README, configuration reference, architecture notes, and changelog when
-  public behavior changes.
-- Keep commits focused and use Conventional Commit subjects.
+- Reproduce the problem at the public runtime boundary, then make the smallest
+  complete change. Do not change dependencies, public modes, or session
+  protocols merely to make a fixture pass.
+- Keep runtime behavior on public DSH services and events, per-agent state
+  isolated, and every effect reversible.
+- Keep the tool-surface restriction and execution routing aligned. Any newly
+  deferred path must be covered by the monotonic routing guard and an
+  end-to-end request test.
+- Add tests for behavior changes, including resume and unload paths. An
+  explanation is not evidence; keep a failing request, assertion, or
+  reproducible scenario a maintainer can inspect.
+- When public behavior changes, update `README.md`, `README.zh-CN.md`,
+  `docs/configuration.md`, `docs/architecture.md`, and `CHANGELOG.md` in the
+  same change. Keep both README languages in sync.
+- Use Conventional Commit subjects and keep commits focused. Do not add
+  attribution footers.
 
 ## Pull requests
 
 Describe the user-visible problem, the chosen behavior, compatibility impact,
-and verification performed. Keep unrelated refactors out of the same change.
+and verification performed. Include resume/unload evidence for lifecycle
+changes and actual request assertions for presentation changes. State when a
+test uses a fixture instead of a real interpreter. See
+[testing](./docs/testing.md) for suite boundaries and evidence limits.
 
-Include resume/unload evidence for lifecycle changes and actual request
-assertions for presentation changes. State when a test uses a fixture instead
-of a remote service or interpreter. See [testing](./docs/testing.md) for the
-current suite boundaries and [releasing](./docs/releasing.md) for publication.
+## Release procedure
+
+1. Choose a version that reflects compatibility impact. A host-baseline change
+   warrants a minor bump while the plugin is `0.x`.
+2. Update `package.json`, both READMEs and their install commands, the
+   changelog, and compatibility notes.
+3. Run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm run check`, and
+   `pnpm peers check`. Review the package contents and documentation links.
+4. Commit the release, push to `main`, and wait for CI on that exact commit.
+   Create a `vX.Y.Z` tag there and never move a published tag.
+5. Pack from that checkout with `pnpm pack --pack-destination <dir>`, inspect
+   the tarball (compiled entries, declarations, `cordis.patch.yml`, license,
+   docs), and record a SHA-256 checksum. Create a GitHub Release targeting the
+   verified tag with the archive, checksum, required host version, behavior
+   changes, upgrade steps, and known limits.
+6. Publish to npm only as a separate, verified step; a GitHub release does not
+   imply registry availability.
+
+Do not silently replace a released tag or archive. Publish a corrective version
+and explain the affected behavior; point users to a known-working host/plugin
+pair if a release is unusable. Session backups and host storage migration
+follow the [migration guide](./docs/migration.md).

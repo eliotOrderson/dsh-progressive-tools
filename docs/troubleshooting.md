@@ -3,7 +3,7 @@
 | Symptom | Check and recovery |
 | --- | --- |
 | Plugin absent from config dump | Verify the selected profile, source build authorization, and bundle installation; restart that profile. |
-| Host rejects the plugin as incompatible | Install `@everclear077/dsh-progressive-tools@0.8.0` with host `0.2.2-rc.5`. Version `0.6.0` only accepts host `0.1.7-rc.2`. |
+| Host rejects the plugin as incompatible | Install the release that targets host `0.2.2-rc.5`; align the host/plugin pair instead of suppressing the check. |
 | Type/import errors after host upgrade | Compare exact core peer versions with `0.2.2-rc.5`; align the host/plugin pair rather than suppressing type checks. |
 | Duplicate `tool_search` registration | Remove duplicate discovery plugins or configure distinct search and dispatch names. |
 | Empty catalog | Verify providers registered their tools in this agent's scope. Tools already directly visible are excluded from the deferred catalog. |
@@ -28,4 +28,5 @@ For a source checkout, also run `pnpm peers check` and `pnpm run check`.
 Provide the plugin commit/tag, host version, presentation mode, minimal group
 configuration, exact tool names, reproduction steps, and error code. Redact
 credentials, private arguments, and sensitive config before sharing logs.
-Use the [security policy](../SECURITY.md) for exploitable routing or policy issues.
+Report exploitable routing or policy issues privately to the maintainer instead of
+opening a public issue with reproduction details.

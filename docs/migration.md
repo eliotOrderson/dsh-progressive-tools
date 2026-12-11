@@ -1,63 +1,108 @@
-# Upgrade to 0.8.0
+# Upgrade guide
 
-## Compatibility change
+## Upgrade to 0.9.0
 
-This release requires host runtime `0.2.2-rc.5`. The former runtime baseline
-`0.1.7-rc.2` is no longer accepted by this plugin. The earlier baseline
-`0.1.5-rc.1` is no longer supported by this checkout. Later prereleases are
-also outside the exact tested core peer versions. Existing plugin options
-retain their names and defaults. Host `deferLoading` stays on tools that are
-already on the stable surface. Deferred catalog tools remain absent from the
-assembled request.
+### Package and entry rename
 
-## Upgrade sequence
+The package is now `@mr.robot/dsh-progressive-tools` and the composition entry
+id is `dsh-progressive-tools`; the old package name and the
+`progressive-tools` entry id were removed. Do not keep both installed: the two
+entries would register the same `progressiveTools` service, and whichever loads
+second fails at boot.
 
-1. Record the existing host version, plugin commit/tag, and profile configuration.
-2. Back up session data using the host's supported storage procedure.
-3. Upgrade the host and its profile composition together to the required baseline.
-4. Install the package — `link:` from this checkout, or the npm release once published — using the command in the overview.
-5. Inspect `--dump-config`, then start a fresh session and run the discovery smoke test.
-6. Test a restored session separately before making it the default deployment.
+1. Back up the profile's `package.json` and `cordis.patch.yml`.
+2. Remove the old package:
+   `dsh plugin --profile web remove @everclear077/dsh-progressive-tools`.
+3. Install the new one: `dsh plugin --profile web add
+   https://github.com/eliotOrderson/dsh-progressive-tools/releases/latest/download/dsh-progressive-tools.tgz`
+   for a release tarball, `link:<checkout>` for a source checkout, or the
+   published `npm:@mr.robot/dsh-progressive-tools@<version>`. The CLI reconciles
+   `dsh.profile.bundles` after the pnpm run, so confirm the new name is listed
+   and the old one is gone.
+4. In `cordis.patch.yml`, rename `- id: progressive-tools` to
+   `- id: dsh-progressive-tools`. An old row is ignored with
+   `patch: entry "progressive-tools" not found`, and the plugin then runs the
+   bundle defaults instead of your config.
+5. Check `$DSH_HOME/cordis.patch.yml` for the old id as well, then restart the
+   host.
+
+Wire protocol strings (`dsh-progressive-tools/v*`) did not change, so existing
+session discovery records still replay; only the composition identity moved.
+
+### Search output
+
+The model-facing search body is compact plain text; the canonical value stays
+JSON for programs and resume. Plain-text records cannot be parsed as JSON, so
+resume state comes from presentation metadata, including nested
+`tool/ptc-dispatch` metadata.
+
+### Default direct surface
+
+The bundle patch now defaults `alwaysVisible` to `read, edit, bash, skill,
+write, web_search, todo_write, ask_user_question`. A profile row that sets its
+own `alwaysVisible` keeps that list; the plugin page switches write into the
+profile row. Tools registered in an agent's own scope are always direct and are
+marked fixed on the page.
+
+### Dispatch call shape
+
+Calls take the target name in the required top-level `tool` field, for example
+`{"tool": "browser_open", "arguments": {...}}`. `arguments` is optional and
+defaults to an empty object. The former top-level `name` field is rejected; an
+unwrapped legacy inner envelope may still use it, and `legacyResults: true`
+restores output envelopes only, not the input shape.
+
+## Upgrade to 0.8.0
+
+This release requires host runtime `0.2.2-rc.5`. The former baselines
+(`0.1.7-rc.2`, `0.1.5-rc.1`) are no longer accepted, and later prereleases are
+outside the exact tested core peer versions. Existing option names and defaults
+are retained, but the next release changes the default direct surface (see the
+changelog). Host `deferLoading` stays on tools already on the stable surface;
+deferred catalog tools remain absent from the assembled request.
+
+### Upgrade sequence
+
+1. Record the host version, plugin commit/tag, and profile configuration.
+2. Back up session data with the host's supported storage procedure.
+3. Upgrade the host and profile composition together to the required baseline.
+4. Install the package (`link:` from a checkout, or the npm release) and inspect
+   `--dump-config`.
+5. Start a fresh session, run the discovery smoke test, then test a restored
+   session separately.
 
 An upgrade can change prompt bytes and incur a new cache prefix. The stability
 guarantee applies to subsequent discovery within an unchanged composition.
 
-## Session boundaries
+### Session boundaries
 
-The implementation now reads `session.snapshotEvents()` and current
-`tool/ptc-dispatch` records. It also understands historical
-`tool/code-dispatch` records if host migration retains them as ignorable
-events. The plugin does not migrate host session files or guarantee that an
-arbitrary old session file can be opened by the new host.
+Replay reads `session.snapshotEvents()` and current `tool/ptc-dispatch` records;
+historical `tool/code-dispatch` records are understood when host migration
+retains them as ignorable events. The plugin does not migrate host session files
+or guarantee that an arbitrary old session opens in the new host. Code bindings
+and transport names must match the current runtime.
 
-Top-level discovery metadata and incremental search results remain supported.
-Code bindings and host transport names must match the current runtime; do not
-copy old presentation configuration blindly into a new profile.
+### Search and dispatch values
 
-## Search and dispatch results
+The default search value is `dsh-progressive-tools/v3`: it omits the cumulative
+discovery list, catalog estimates, and repeated per-match family tables. Resume
+metadata still stores the cumulative names, and readers of old v2/v1 records are
+unchanged.
 
-The default search value is `dsh-progressive-tools/v3`. It omits the
-cumulative discovery list, catalog estimates, and repeated per-match family
-tables. Resume metadata still stores the cumulative names. Readers of old v2
-and v1 records are unchanged.
-
-The default dispatch value is `dsh-progressive-tools/dispatch-v2`. Programs
-should read `.value`. `.content` is no longer on that object. Direct calls
+The default dispatch value is `dsh-progressive-tools/dispatch-v2`: programs
+should read `.value`; `.content` is no longer on that object. Direct calls
 still show the target rendering.
 
-Set `legacyResults: true` to restore both previous envelopes. Set
-`repeatDefinitions: full` to always return schemas. Set `resultBudget: false`
-(the default) to disable model-text budgeting, `tool_result_read`, and the
-`run_code` text replacement. Set `profile: default` to keep the previous
-always-visible list. Set `autoloadMaxTools: 0` to keep small catalogs deferred.
+`legacyResults: true` restores both previous output envelopes.
+`repeatDefinitions: full` always returns schemas. `resultBudget: false` (the
+default) disables model-text budgeting and `tool_result_read`. `profile: default`
+keeps the previous always-visible list; `autoloadMaxTools: 0` keeps small
+catalogs deferred. `familyDiscovery: matched` is the opt-in narrowing of family
+discovery; the default remains `family`.
 
-`familyDiscovery: matched` is the opt-in narrowing of family discovery. The
-default remains `family`.
+### Rollback
 
-## Rollback
-
-Restore a known-working host/plugin pair and its recorded profile config.
-Keep upgraded session data separate from the backup: do not assume a newer
-session format is readable by an older host. Disabling this plugin removes
-its routing guard and tool-surface restriction, exposing the host's normal tool view;
-it does not revoke the underlying tools' credentials or permissions.
+Restore a known-working host/plugin pair and its recorded profile config. Keep
+upgraded session data separate from the backup. Disabling this plugin removes
+its routing guard and tool-surface restriction but does not revoke the
+underlying tools' credentials or permissions.

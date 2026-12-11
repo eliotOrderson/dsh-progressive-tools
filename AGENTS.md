@@ -23,15 +23,16 @@ families at the cost of cache stability.
 | `src/defaults.ts` | Default config values, always-visible patterns, built-in family rules |
 | `src/types.ts` | Shared public types |
 | `tests/` | Vitest suites, including a real AgentLoop request regression test |
-| `docs/` | Architecture, configuration reference, progressive disclosure model |
-| `cordis.patch.yml` | Bundle composition patch consumed by the DSH plugin loader |
+| `docs/` | Architecture, configuration reference, testing, migration, troubleshooting |
+| `cordis.patch.yml` | Bundle composition patch: default `alwaysVisible` surface and plugin row |
 
 ## Commands
 
-Current release: `0.8.0`; supported host core baseline: `0.2.2-rc.5`.
+Current release: `0.9.0`; supported host core baseline: `0.2.2-rc.5`.
 Core peers are pinned to the tested prerelease. Do not broaden the range
-without a compatibility run. Read [docs/README.md](./docs/README.md) for
-onboarding, migration, testing, release and maintenance guidance.
+without a compatibility run. Read [CONTRIBUTING.md](./CONTRIBUTING.md) for the
+development and release flow, [docs/testing.md](./docs/testing.md) for suite
+boundaries, and [docs/architecture.md](./docs/architecture.md) for the design.
 
 ```sh
 pnpm install          # install dependencies (pnpm 11, Node 22.19+ or 24+)
@@ -62,6 +63,8 @@ pnpm peers check      # confirm the installed validation graph has no peer confl
 
 - Conventional Commit subjects; keep commits focused.
 - Add or update tests for behavior changes, including resume and unload paths.
+- Keep the default `alwaysVisible` list identical in `cordis.patch.yml` and
+  `src/defaults.ts`; a test fails when they diverge.
 - When public behavior changes, update `README.md`, `README.zh-CN.md`,
   `docs/configuration.md`, `docs/architecture.md`, and `CHANGELOG.md` in the
   same change. Keep both README languages in sync.

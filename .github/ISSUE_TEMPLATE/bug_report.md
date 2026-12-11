@@ -22,4 +22,4 @@ State whether the failure requires resume, compaction, or plugin reload.
 ## Evidence
 
 Include the error code and redacted logs. Never include credentials or private tool arguments.
-Report exploitable issues through the security policy instead of this public template.
+Report exploitable issues privately to the maintainer, not in this public template.

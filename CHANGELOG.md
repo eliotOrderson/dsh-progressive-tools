@@ -6,6 +6,59 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
+### Changed
+
+- **Renamed for the new project:** the npm package is now
+  `@mr.robot/dsh-progressive-tools` and its composition entry id is
+  `dsh-progressive-tools` (previously `@everclear077/dsh-progressive-tools` and
+  `progressive-tools`). Wire protocol strings stay `dsh-progressive-tools/v*`,
+  so session replay is unaffected. Remove the old package and rename the
+  profile patch row; keeping both installed makes one entry fail on duplicate
+  service registration.
+
+- `tool_dispatch` takes the target name in the required top-level `tool` field,
+  for example `{"tool": "browser_open", "arguments": {...}}`. `arguments` is
+  optional and defaults to an empty object, because each target defines its own
+  parameters. A call wrapped as `{"tool": "tool_dispatch", "arguments": {...}}`
+  is unwrapped before resolution. The old `name` field is gone: it collided
+  with target tools that declare their own `name` parameter.
+
+- `tool_search` renders compact plain text instead of JSON: one signature line
+  per match, a flattened description cut at its first sentence (or capped at
+  140 characters), a family line, and an in-history marker whose fingerprint
+  is salted per agent, so a tool description or output cannot forge another
+  definition's marker. A `schema:` line keeps complex parameter trees and
+  constrained scalars callable, and `reload: true` forces it. The canonical
+  value keeps the v3 JSON envelope; for the README's two-match example the
+  940-character canonical value renders as 420 characters of text (-55%).
+
+- The default direct surface is now `read, edit, bash, skill, write,
+  web_search, todo_write, ask_user_question` (previously `skill,
+  ask_user_question, report, submit_*, structured_output*, read, write, edit,
+  glob, grep`). The bundle patch ships the list, so the composed config shows
+  it and a profile `cordis.patch.yml` row replaces it wholesale; a test keeps
+  the patch list and `DEFAULT_ALWAYS_VISIBLE` in sync.
+
+- Tools registered in the agent's own scope cannot be restricted away, so they
+  stay directly callable and out of the deferred catalog on every rebuild.
+  Previously such a tool could be visible on the request while `tool_dispatch`
+  treated it as deferred, and the management page listed it as disabled.
+
+### Added
+
+- A new SVG identity: two descending layers funnelling into a lens,
+  replacing the old bars-and-dot mark. The icon is a transparent 36×36 mark
+  under `assets/`, so Plugin Manager draws its own tile behind it.
+
+### Documentation
+
+- Consolidated the documentation set: both READMEs, configuration, architecture,
+  testing, migration, and troubleshooting remain. Dated status, roadmap,
+  upstream review, release posts, cost reports, and the duplicate workflow and
+  documentation-index pages are gone; release notes live in this changelog.
+
 ## [0.8.0] - 2026-12-11
 
 ### Fixed
@@ -230,7 +283,8 @@ prefix is byte-stable again from the second request onward.
 - Bundle manifest, GitHub source-install build path, documentation, tests, and
   continuous integration.
 
-[Unreleased]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/eliotOrderson/dsh-progressive-tools/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/eliotOrderson/dsh-progressive-tools/releases/tag/v0.9.0
 [0.8.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.5.1...v0.6.0
