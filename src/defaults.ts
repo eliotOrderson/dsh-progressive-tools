@@ -21,17 +21,16 @@ export const DEFAULT_RESULT_BUDGET = false
 export const DEFAULT_RESULT_BUDGET_CHARACTERS = 8_000
 export const DEFAULT_FAMILY_DISCOVERY = 'family' as const
 export const DEFAULT_AUTOLOAD_MAX_TOOLS = 0
+/** Keep in sync with the bundle patch in `cordis.patch.yml`; a test enforces it. */
 export const DEFAULT_ALWAYS_VISIBLE = [
-  'skill',
-  'ask_user_question',
-  'report',
-  'submit_*',
-  'structured_output*',
   'read',
-  'write',
   'edit',
-  'glob',
-  'grep',
+  'bash',
+  'skill',
+  'write',
+  'web_search',
+  'todo_write',
+  'ask_user_question',
 ] as const
 
 /** Terminal and long-task tools added by the optional coding profile when registered. */

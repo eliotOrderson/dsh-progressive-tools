@@ -1,11 +1,11 @@
 window.__ModuleLoader__.load({
-  id: '@everclear077/dsh-progressive-tools',
+  id: '@mr.robot/dsh-progressive-tools',
   factory(require) {
     const React = require('react')
     const { useEffect, useMemo, useRef, useState } = React
     const h = React.createElement
 
-    const PACKAGE = '@everclear077/dsh-progressive-tools'
+    const PACKAGE = '@mr.robot/dsh-progressive-tools'
     const NS = 'progressiveTools'
     const SLOT = 'plugins.bundle.config'
     const REMOTE = 'progressiveTools'
@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
       unavailable: '无法读取工具列表：{reason}',
       retry: '重试',
       fixed: '固定',
-      fixedHint: '插件自身的工具始终可用。',
+      fixedHint: '始终可用：插件自身工具或 agent 作用域注册的工具。',
       toggleLabel: '切换 {name}',
       emptyEnabled: '当前没有已启用的工具。',
       emptyPending: '所有工具都已启用。',
@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
       unavailable: 'The tool list is unavailable: {reason}',
       retry: 'Retry',
       fixed: 'Fixed',
-      fixedHint: 'This plugin keeps this tool available at all times.',
+      fixedHint: 'Always available: a plugin tool or an agent-scope registration.',
       toggleLabel: 'Toggle {name}',
       emptyEnabled: 'No tools are enabled.',
       emptyPending: 'Every tool is enabled.',
@@ -182,7 +182,7 @@ window.__ModuleLoader__.load({
       if (typeof document === 'undefined') return () => {}
       if (document.querySelector(`style[data-plugin-css="${STYLE_ID}"]`) !== null) return () => {}
       const tag = document.createElement('style')
-      tag.dataset.plugin = 'progressive-tools'
+      tag.dataset.plugin = 'dsh-progressive-tools'
       tag.dataset.pluginCss = STYLE_ID
       tag.textContent = CSS
       document.head.append(tag)
@@ -392,7 +392,7 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       ctx.effect(mountStyles)
-      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'progressive-tools: dictionaries')
+      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-progressive-tools: dictionaries')
       const t = ctx.locale.bind(NS)
       const loadCatalog = () => loadTools(ctx)
       const saveTools = patterns => callRemote(ctx, 'setVisible', { patterns })

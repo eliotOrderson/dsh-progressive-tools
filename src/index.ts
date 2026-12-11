@@ -6,6 +6,7 @@
  * dynamic mode remains available for deployments that require native schemas.
  */
 
+import { randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -73,6 +74,7 @@ import {
   SEARCH_PROTOCOL_V3,
 } from './projection.js'
 import { provideCatalogRemote } from './remote.js'
+import { renderSearchText } from './format.js'
 import { samePatterns, stableSurfaceNames } from './surface.js'
 import { budgetDispatchContent, dropAgentResults, dropAllResults, readStoredResult } from './result-budget.js'
 import type {
@@ -122,7 +124,7 @@ export type {
 
 type JsonValue = InferValue<{ type: 'json' }>
 
-export const name = 'progressive-tools'
+export const name = 'dsh-progressive-tools'
 export const inject = ['tools', 'systemPrompt']
 
 export interface Config {
@@ -379,15 +381,19 @@ function liveValue(value: unknown): unknown {
   return typeof getter === 'function' ? Reflect.apply(getter, value, []) : value
 }
 
+function uniquePatterns(patterns: readonly string[]): readonly string[] {
+  return [...new Set(patterns)]
+}
+
 function surfacePatterns(explicit: readonly string[] | undefined, profile: SurfaceProfile): readonly string[] {
-  if (profile !== 'coding') return explicit ?? [...DEFAULT_ALWAYS_VISIBLE]
+  if (profile !== 'coding') return uniquePatterns(explicit ?? [...DEFAULT_ALWAYS_VISIBLE])
   // A schema default fills alwaysVisible before apply. Treat that default as
   // "not customized" so the coding profile can add registered terminal tools.
   // Any other list is an explicit user surface and wins.
   if (explicit === undefined || samePatterns(explicit, DEFAULT_ALWAYS_VISIBLE)) {
-    return [...DEFAULT_ALWAYS_VISIBLE, ...CODING_PROFILE_PATTERNS]
+    return uniquePatterns([...DEFAULT_ALWAYS_VISIBLE, ...CODING_PROFILE_PATTERNS])
   }
-  return explicit
+  return uniquePatterns(explicit)
 }
 
 function visiblePatterns(config: Config): readonly string[] {
@@ -413,6 +419,8 @@ interface AgentState {
   restored: boolean
   readonly guidance: Map<string, string>
   readonly skillGranted: Set<string>
+  /** Per-agent nonce mixed into definition fingerprints; never rendered alone. */
+  readonly markerSalt: string
   capabilityText: string | undefined
 }
 
@@ -540,6 +548,7 @@ function nestedDispatch(event: unknown): {
   name: string
   arguments: unknown
   content: unknown
+  meta: unknown
 } | undefined {
   if (!isRecord(event)
     || (event.type !== 'tool/ptc-dispatch' && event.type !== 'tool/code-dispatch')
@@ -547,7 +556,12 @@ function nestedDispatch(event: unknown): {
     || event.data.isError !== false
     || typeof event.data.name !== 'string') return undefined
   // Older log-only records may survive migration as ignorable events.
-  return { name: event.data.name, arguments: event.data.arguments, content: event.data.content }
+  return {
+    name: event.data.name,
+    arguments: event.data.arguments,
+    content: event.data.content,
+    meta: event.data.meta,
+  }
 }
 
 function toolResultContent(message: unknown): { callId: string; isError: boolean; value: unknown } | undefined {
@@ -727,7 +741,6 @@ export function apply(ctx: Context, input: Config): void {
     const next = readPatterns()
     return samePatterns(next, config.alwaysVisible) ? config : { ...config, alwaysVisible: next }
   }
-  provideCatalogRemote(ctx, currentConfig)
   const states = new WeakMap<Agent, AgentState>()
   const liveStates = new Set<AgentState>()
   const skillBindings = new Map(config.skillBindings.map(binding => [binding.skill, binding.groups] as const))
@@ -748,6 +761,38 @@ export function apply(ctx: Context, input: Config): void {
     }
     return undefined
   }
+  // The canonical envelope is {tool, arguments}. A call wrapped as
+  // {tool: <dispatcher>, arguments: {tool, arguments}} is unwrapped instead of
+  // dispatching the dispatcher itself; its inner envelope may still use the
+  // legacy `name` key, which the schema never validates.
+  const dispatchTarget = (args: unknown, dispatchToolName: string): { tool: string; arguments: Record<string, unknown> } => {
+    const record = isRecord(args) ? args : {}
+    let tool = typeof record.tool === 'string' ? record.tool : undefined
+    let toolArguments = record.arguments
+    if (tool === dispatchToolName && isRecord(toolArguments)) {
+      const inner = toolArguments
+      const innerTool = typeof inner.tool === 'string' ? inner.tool : typeof inner.name === 'string' ? inner.name : undefined
+      if (innerTool !== undefined) {
+        tool = innerTool
+        toolArguments = inner.arguments
+      }
+    }
+    if (tool === undefined) {
+      throw new Error(`${dispatchToolName} needs "tool": the exact target name returned by tool_search (at the top level, not inside "arguments")`)
+    }
+    if (toolArguments === undefined) return { tool, arguments: {} }
+    if (!isRecord(toolArguments)) {
+      throw new Error(`${dispatchToolName} needs "arguments": an object of parameters for ${JSON.stringify(tool)}`)
+    }
+    return { tool, arguments: toolArguments }
+  }
+  const dispatchedName = (args: unknown): string => {
+    try {
+      return dispatchTarget(args, config.dispatchToolName).tool
+    } catch {
+      return ''
+    }
+  }
   const pipeline = new ToolExecutionPipeline(ctx, {
     get: (name, scope, toolSet) =>
       ctx.tools.executable(name, scope, toolSet) ?? ancestorTool(name, scope) ?? globalTool(name),
@@ -762,6 +807,21 @@ export function apply(ctx: Context, input: Config): void {
       restrictionMutationDepth -= 1
     }
   }
+
+  // Tools registered in the agent's own scope cannot be restricted away, so
+  // they are always directly callable and must never enter the deferred catalog.
+  const ownScopedNames = (agent: Agent): Set<string> => {
+    const scoped = (agent as { ctx?: Context }).ctx
+    if (scoped === undefined) return new Set()
+    const hideInherited = mutateRestriction(() => scoped.tools.restrict({ allow: [] }))
+    try {
+      return new Set(scoped.tools.schemas(agent).map(schema => schema.name))
+    } finally {
+      mutateRestriction(hideInherited)
+    }
+  }
+
+  provideCatalogRemote(ctx, currentConfig, ownScopedNames)
 
   const disposeRestriction = (state: AgentState): void => {
     const dispose = state.restriction
@@ -791,6 +851,7 @@ export function apply(ctx: Context, input: Config): void {
       restored: false,
       guidance: new Map(),
       skillGranted: new Set(),
+      markerSalt: randomBytes(6).toString('hex'),
       capabilityText: undefined,
     }
     states.set(agent, created)
@@ -867,13 +928,18 @@ export function apply(ctx: Context, input: Config): void {
       const nested = nestedDispatch(event)
       if (nested === undefined) continue
       if (nested.name === config.toolName) {
+        // Nested dispatches carry the presentation meta, not the canonical
+        // value, so the compact plain-text render cannot be parsed back.
+        const meta = isRecord(nested.meta) ? nested.meta : undefined
         const value = textContentValue(nested.content)
         if (config.mode === 'stable-proxy') {
-          for (const name of discoveredFromSearchValue(value) ?? []) state.discovered.add(name)
-          if (statusFromSearchValue(value)) state.catalogListed = true
+          const fromMeta = meta === undefined ? undefined : discoveredFromSearchValue(meta)
+          for (const name of fromMeta ?? discoveredFromSearchValue(value) ?? []) state.discovered.add(name)
+          if (statusFromSearchValue(meta) || statusFromSearchValue(value)) state.catalogListed = true
         } else {
-          const snapshot = snapshotFromSearchValue(value)
-          if (snapshot !== undefined) restoreSnapshot(state.progressive, snapshot)
+          const snapshot = meta === undefined ? undefined : snapshotFromSearchValue({ protocol: meta.protocol, state: meta.state })
+          const fallback = snapshotFromSearchValue(value)
+          if (snapshot !== undefined || fallback !== undefined) restoreSnapshot(state.progressive, snapshot ?? fallback!)
         }
       } else if (nested.name === 'skill') {
         applySkillBinding(state, nested.arguments, eventTurn(event))
@@ -888,10 +954,14 @@ export function apply(ctx: Context, input: Config): void {
     // a rebuild under it would observe only the surface and empty the catalog.
     // Lift it first; prepareStableState reinstalls it after the rebuild.
     disposeRestriction(state)
+    const ownNames = ownScopedNames(state.agent)
     const schemas = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
     if (state.stableNames === undefined) {
       state.stableNames = stableSurfaceNames(schemas, config)
       state.patterns = [...config.alwaysVisible]
+    }
+    for (const name of ownNames) {
+      if (name !== 'run_code') state.stableNames.add(name)
     }
     const managed = schemas.filter(schema =>
       schema.name !== 'run_code' && !state.stableNames!.has(schema.name),
@@ -909,14 +979,8 @@ export function apply(ctx: Context, input: Config): void {
   const rebuildDynamicCatalog = (state: AgentState): void => {
     const previous = snapshotState(state.progressive)
     disposeRestriction(state)
+    const ownNames = ownScopedNames(state.agent)
     const unrestricted = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
-    const hideInherited = mutateRestriction(() => state.agent.ctx.tools.restrict({ allow: [] }))
-    let ownNames: Set<string>
-    try {
-      ownNames = new Set(state.agent.ctx.tools.schemas(state.agent).map(schema => schema.name))
-    } finally {
-      mutateRestriction(hideInherited)
-    }
     const restrictable = unrestricted.filter(schema => !ownNames.has(schema.name))
     const eagerNames = new Set(restrictable
       .filter(schema => schema.name === config.toolName || matchesToolName(schema.name, config.alwaysVisible))
@@ -950,14 +1014,8 @@ export function apply(ctx: Context, input: Config): void {
     disposeRestriction(state)
     const desired = state.stableNames
     if (desired === undefined) return
+    const ownNames = ownScopedNames(state.agent)
     const unrestricted = state.agent.ctx.tools.schemas(state.agent).map(schema => schema.name)
-    const hideInherited = mutateRestriction(() => state.agent.ctx.tools.restrict({ allow: [] }))
-    let ownNames: Set<string>
-    try {
-      ownNames = new Set(state.agent.ctx.tools.schemas(state.agent).map(schema => schema.name))
-    } finally {
-      mutateRestriction(hideInherited)
-    }
     const allow = unrestricted
       .filter(name => name !== 'run_code' && !ownNames.has(name) && desired.has(name))
       .sort()
@@ -1058,6 +1116,7 @@ export function apply(ctx: Context, input: Config): void {
       skillGranted: state.skillGranted,
       dispatchToolName: config.dispatchToolName,
       searchToolName: config.toolName,
+      markerSalt: state.markerSalt,
     })
     const cumulative = new Set(state.discovered)
     for (const name of projected.discoveredNames) cumulative.add(name)
@@ -1116,7 +1175,7 @@ export function apply(ctx: Context, input: Config): void {
       estimatedCatalogTokens: state.progressive.catalog.totalEstimatedTokens,
       estimatedSavedTokens: state.progressive.catalog.totalEstimatedTokens,
       instruction: action === 'search'
-        ? `Call ${config.dispatchToolName} with an exact returned name and arguments matching its parameters schema.`
+        ? `Call ${config.dispatchToolName} with the exact name in its "tool" field and arguments matching its parameters schema.`
         : `Use ${config.toolName} with a task-oriented query to load exact deferred definitions.`,
     }
   }
@@ -1146,13 +1205,16 @@ export function apply(ctx: Context, input: Config): void {
       },
       output: {
         schema: proxyResultSchema,
-        render: (_args, value) => {
-          // Cumulative discovery stays in presentation meta. The rendered copy
-          // also drops the resume handle used only to populate that meta.
-          const rendered = { ...(value as Record<string, unknown>) }
-          delete rendered.allDiscoveredTools
-          delete rendered.resume
-          return [{ type: 'text', text: JSON.stringify(rendered) }]
+        render: (args, value) => {
+          if (config.legacyResults) {
+            // Legacy envelopes stay verbatim; only the cumulative discovery
+            // list and resume handle are dropped from the rendered copy.
+            const rendered = { ...(value as Record<string, unknown>) }
+            delete rendered.allDiscoveredTools
+            delete rendered.resume
+            return [{ type: 'text', text: JSON.stringify(rendered) }]
+          }
+          return [{ type: 'text', text: renderSearchText(value, { full: args.reload === true }) }]
         },
         presentationMeta: (_args, value) => searchPresentationMeta(value),
       },
@@ -1180,18 +1242,17 @@ export function apply(ctx: Context, input: Config): void {
 
     ctx.tools.register(defineTool({
       name: config.dispatchToolName,
-      description: `Execute one exact tool returned by ${config.toolName}. Copy the returned name exactly and pass arguments that satisfy its parameters schema. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
+      description: `Execute one exact tool returned by ${config.toolName}. The target name goes in the top-level "tool" field and the target's parameters go in "arguments", for example {"tool":"browser_open","arguments":{"url":"https://example.com"}}. Omit "arguments" when the target takes no parameters. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
       parameters: {
-        name: {
+        tool: {
           type: 'string',
           required: true,
-          description: `Exact tool name returned by ${config.toolName}.`,
+          description: `Exact target name returned by ${config.toolName}, at the top level of this call (not inside "arguments").`,
         },
         arguments: {
           type: 'object',
           additionalProperties: true,
-          required: true,
-          description: 'Arguments matching the selected tool parameters schema.',
+          description: `Arguments object for that tool; omit it when the tool takes no parameters. Add a "name" property here only when the target tool declares one.`,
         },
       },
       output: {
@@ -1199,7 +1260,7 @@ export function apply(ctx: Context, input: Config): void {
         render: (_args, value) => proxyContent(value),
         presentationMeta: (args) => ({
           protocol: 'dsh-progressive-tools/dispatch-v1',
-          tool: args.name,
+          tool: dispatchedName(args),
         }),
       },
       // Parallel scheduling follows the real tool's own classifier so deferred
@@ -1211,40 +1272,50 @@ export function apply(ctx: Context, input: Config): void {
         // Nested calls keep the target rendering. The outer run_code result
         // carries the separate model-text budget, so the body is not compressed twice.
         if (!config.resultBudget || exec.parent !== undefined || exec.agent === undefined) return [...stored]
-        const toolName = isRecord(exec.arguments) && typeof exec.arguments.name === 'string'
-          ? exec.arguments.name
-          : config.dispatchToolName
+        let toolName = config.dispatchToolName
+        try {
+          toolName = dispatchTarget(exec.arguments, config.dispatchToolName).tool
+        } catch {
+          // Malformed arguments already failed before content finalization.
+        }
         return budgetDispatchContent(String(exec.agent.id), toolName, stored, config.resultBudgetCharacters)
       },
       isConcurrencySafe(args) {
-        const definition = ctx.tools.get(args.name)
+        let target
+        try {
+          target = dispatchTarget(args, config.dispatchToolName)
+        } catch {
+          return false
+        }
+        const definition = ctx.tools.get(target.tool)
         if (definition?.isConcurrencySafe === undefined) return false
         try {
-          return definition.isConcurrencySafe(args.arguments) === true
+          return definition.isConcurrencySafe(target.arguments) === true
         } catch {
           return false
         }
       },
       async execute(args, exec) {
         if (exec.agent === undefined) throw new Error(`${config.dispatchToolName} requires an agent-scoped execution`)
+        const target = dispatchTarget(args, config.dispatchToolName)
         const state = prepareStableState(exec.agent)
-        if (!state.progressive.catalog.tools.has(args.name)) {
-          if (state.stableNames?.has(args.name)) {
-            throw new Error(`tool ${JSON.stringify(args.name)} is already visible and should be called directly`)
+        if (!state.progressive.catalog.tools.has(target.tool)) {
+          if (state.stableNames?.has(target.tool)) {
+            throw new Error(`tool ${JSON.stringify(target.tool)} is already visible and should be called directly`)
           }
-          throw new Error(`tool ${JSON.stringify(args.name)} is not in the deferred catalog`)
+          throw new Error(`tool ${JSON.stringify(target.tool)} is not in the deferred catalog`)
         }
         if (config.requireDiscovery
-          && !state.discovered.has(args.name)
+          && !state.discovered.has(target.tool)
           && !(config.statusGrantsDiscovery && state.catalogListed)) {
-          throw new Error(`tool ${JSON.stringify(args.name)} has not been discovered; call ${config.toolName} with the exact name ${JSON.stringify(args.name)} as the query to load its schema, then dispatch`)
+          throw new Error(`tool ${JSON.stringify(target.tool)} has not been discovered; call ${config.toolName} with the exact name ${JSON.stringify(target.tool)} as the query to load its schema, then dispatch`)
         }
         // The stable surface restricts deferred tools away from the agent view,
         // so resolve through the registry the whole composition shares.
-        const definition = exec.agent.ctx.tools.get(args.name, exec.agent)
-          ?? ancestorTool(args.name, exec.agent)
-          ?? globalTool(args.name)
-        if (definition === undefined) throw new Error(`tool ${JSON.stringify(args.name)} is no longer registered`)
+        const definition = exec.agent.ctx.tools.get(target.tool, exec.agent)
+          ?? ancestorTool(target.tool, exec.agent)
+          ?? globalTool(target.tool)
+        if (definition === undefined) throw new Error(`tool ${JSON.stringify(target.tool)} is no longer registered`)
 
         authorizedProxyParents.add(exec.token)
         try {
@@ -1253,8 +1324,8 @@ export function apply(ctx: Context, input: Config): void {
             callId: ToolCallId(`${String(exec.callId)}:dispatch`),
             rootCallId: exec.rootCallId,
             parent: exec.token,
-            name: args.name,
-            arguments: args.arguments,
+            name: target.tool,
+            arguments: target.arguments,
             agent: exec.agent,
             ...exec.toolSet === undefined ? {} : { toolSet: exec.toolSet },
           })
@@ -1267,7 +1338,7 @@ export function apply(ctx: Context, input: Config): void {
             // A HarnessError keeps the real tool's routable failure identity
             // instead of collapsing it into an unstructured message.
             const failure = new HarnessError(
-              `${args.name}: ${nested.error.message}`,
+              `${target.tool}: ${nested.error.message}`,
               nested.error.info?.code ?? 'DISPATCH_TARGET_ERROR',
             )
             if (nested.error.info !== undefined) failure.name = nested.error.info.name
@@ -1276,7 +1347,7 @@ export function apply(ctx: Context, input: Config): void {
           if (config.legacyResults) {
             return {
               protocol: DISPATCH_PROTOCOL_V1,
-              tool: args.name,
+              tool: target.tool,
               value: nested.value,
               content: nested.content as unknown as JsonValue,
             } as InferValue<typeof proxyResultSchema>
@@ -1284,7 +1355,7 @@ export function apply(ctx: Context, input: Config): void {
           dispatchContent.set(exec.token, [...nested.content])
           return {
             protocol: DISPATCH_PROTOCOL_V2,
-            tool: args.name,
+            tool: target.tool,
             value: nested.value,
           } as InferValue<typeof proxyResultSchema>
         } finally {
@@ -1325,9 +1396,9 @@ export function apply(ctx: Context, input: Config): void {
 
     const skillFamilies = config.skillBindings.map(binding => `${binding.skill}: ${binding.groups.join(', ')}`).join('; ')
     ctx.systemPrompt.section({
-      name: 'progressive-tools:discovery',
+      name: 'dsh-progressive-tools:discovery',
       order: 140,
-      text: `Only the common tools are listed initially. When the task needs another capability, call ${config.toolName} with a task-oriented query; then call ${config.dispatchToolName} with an exact returned name and schema-valid arguments. Tool names mentioned elsewhere in this prompt but not listed as callable must be discovered the same way before dispatch. Use action "status" to browse the complete deferred catalog. Search before declaring a needed capability class unavailable. Do not search merely to prove a named tool is missing: invented names, and names that are not on the visible surface when a refusal is enough, should be refused without searching. A program result from ${config.dispatchToolName} is { protocol, tool, value }; value is the target canonical value. Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`,
+      text: `Only the common tools are listed initially. When the task needs another capability, call ${config.toolName} with a task-oriented query; then call ${config.dispatchToolName} with the exact name in its "tool" field and schema-valid arguments. Tool names mentioned elsewhere in this prompt but not listed as callable must be discovered the same way before dispatch. Use action "status" to browse the complete deferred catalog. Search before declaring a needed capability class unavailable. Do not search merely to prove a named tool is missing: invented names, and names that are not on the visible surface when a refusal is enough, should be refused without searching. A program result from ${config.dispatchToolName} is { protocol, tool, value }; value is the target canonical value. Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`,
     })
 
     ctx.tools.guard((execution) => {
@@ -1441,7 +1512,7 @@ export function apply(ctx: Context, input: Config): void {
         )
       }
       sections.push({
-        name: 'progressive-tools:capabilities',
+        name: 'dsh-progressive-tools:capabilities',
         order: 141,
         text: state.capabilityText,
       })
@@ -1539,5 +1610,5 @@ export function apply(ctx: Context, input: Config): void {
     pendingCumulative.clear()
     dispatchContent.clear()
     dropAllResults()
-  }, 'progressive-tools.agent-state')
+  }, 'dsh-progressive-tools.agent-state')
 }

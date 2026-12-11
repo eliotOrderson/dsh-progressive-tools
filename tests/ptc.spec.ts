@@ -79,18 +79,21 @@ describe.skip.each(['ptc', 'both'] as const)('stable projection in %s mode', (mo
       const bindings = request.bindings[0]!.functions
       await expect(bindings.browser_open!({ url: 'example' })).rejects.toThrow('deferred')
       await bindings.tool_search!({ query: 'browser_open' })
-      const value = await bindings.tool_dispatch!({ name: 'browser_open', arguments: { url: 'example' } })
+      const value = await bindings.tool_dispatch!({ tool: 'browser_open', arguments: { url: 'example' } })
       expect(value).toMatchObject({ tool: 'browser_open', value: 'opened:example' })
       expect(value).not.toHaveProperty('content')
-      await expect(bindings.tool_dispatch!({ name: 'browser_open', arguments: {} })).rejects.toThrow()
+      await expect(bindings.tool_dispatch!({ tool: 'browser_open', arguments: {} })).rejects.toThrow()
       return { logs: [], value }
     }
     expect((await run('discover')).isError).toBe(false)
     const second = await assemble()
     expect(JSON.stringify(second.tools)).toBe(JSON.stringify(first.tools))
     expect(second.sections).toEqual(first.sections)
-    expect(session.snapshotEvents().some(event => event.type === 'tool/ptc-dispatch'
-      && event.data.name === 'tool_search' && !event.data.isError)).toBe(true)
+    expect(session.snapshotEvents().some(event => {
+      const record = event as unknown as { type: string; data?: { name?: string; isError?: boolean } }
+      return record.type === 'tool/ptc-dispatch'
+        && record.data?.name === 'tool_search' && !record.data.isError
+    })).toBe(true)
 
     await plugin.dispose()
     const unloaded = await assemble()
@@ -98,7 +101,7 @@ describe.skip.each(['ptc', 'both'] as const)('stable projection in %s mode', (mo
     await ctx.plugin(ProgressiveTools, config)
     runtime.behavior = async (request) => {
       const value = await request.bindings[0]!.functions.tool_dispatch!({
-        name: 'browser_open', arguments: { url: 'restored' },
+        tool: 'browser_open', arguments: { url: 'restored' },
       })
       expect(value).toMatchObject({ value: 'opened:restored' })
       return { logs: [], value }

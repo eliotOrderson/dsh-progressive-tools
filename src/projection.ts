@@ -47,21 +47,30 @@ export function definitionFingerprint(
   description: string,
   parameters: unknown,
   guidance: string,
+  salt = '',
 ): string {
-  const payload = JSON.stringify({ name, description, parameters, guidance })
+  // The per-agent salt keeps a tool description or a tool output from
+  // computing a marker for another definition and hiding its schema.
+  const payload = JSON.stringify({ name, description, parameters, guidance, salt })
   let hash = 5381
   for (let index = 0; index < payload.length; index += 1) {
     hash = Math.imul(hash, 33) ^ payload.charCodeAt(index)
   }
-  return (hash >>> 0).toString(16)
+  return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
 export function fullDefinitionId(name: string, fingerprint: string): string {
   return `full:${name}@${fingerprint}`
 }
 
+/** In-history marker paired with the rendered text of a full definition. */
+export function definitionMarker(name: string, fingerprint: string): string {
+  return `@${name}@${fingerprint}`
+}
+
 export function definitionStillVisible(historyText: string, name: string, fingerprint: string): boolean {
   return historyText.includes(fullDefinitionId(name, fingerprint))
+    || historyText.includes(definitionMarker(name, fingerprint))
 }
 
 function matchCharacters(match: SearchMatchView, family: FamilyView | undefined): number {
@@ -80,6 +89,7 @@ export function projectSearch(input: {
   readonly skillGranted: ReadonlySet<string>
   readonly dispatchToolName: string
   readonly searchToolName: string
+  readonly markerSalt?: string
 }): { result: SearchResultV3; discoveredNames: readonly string[] } {
   const selected: DeferredToolMatch[] = []
   let omitted = 0
@@ -88,7 +98,7 @@ export function projectSearch(input: {
   const seenGroups = new Set<string>()
   for (const [index, match] of input.ranked.entries()) {
     const guidance = input.guidance.get(match.name) ?? ''
-    const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance)
+    const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance, input.markerSalt)
     const visible = input.repeatDefinitions === 'compact'
       && !input.reload
       && definitionStillVisible(input.historyText, match.name, fingerprint)
@@ -117,7 +127,7 @@ export function projectSearch(input: {
   }
   const matches: SearchMatchView[] = selected.map(match => {
     const guidance = input.guidance.get(match.name) ?? ''
-    const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance)
+    const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance, input.markerSalt)
     const visible = input.repeatDefinitions === 'compact'
       && !input.reload
       && definitionStillVisible(input.historyText, match.name, fingerprint)

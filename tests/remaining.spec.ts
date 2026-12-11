@@ -72,7 +72,7 @@ async function surface(options: {
   await ctx.plugin(Object.assign((inner: Context) => {
     Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
   }, { inject: ['tools', 'systemPrompt'] }))
-  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
   const assembled = await ctx.systemPrompt.assemble(assembleContextFor(agent, signal))
   return { ctx, agent, assembled }
 }
@@ -99,17 +99,15 @@ describe('remaining cost work', () => {
   })
 
   it('selects the coding surface at session start only for profile auto', async () => {
-    const selected = await surface({
-      tools: [textTool('bash'), textTool('browser_open')],
-      config: { profile: 'auto' },
-    })
+    const tools = [textTool('bash'), textTool('shell'), textTool('browser_open')]
+    const selected = await surface({ tools, config: { profile: 'auto' } })
     expect(selected.assembled.tools.map(tool => tool.name)).toContain('bash')
-    expect(selected.assembled.tools.map(tool => tool.name)).not.toContain('await_shell')
-    const plain = await surface({
-      tools: [textTool('bash'), textTool('browser_open')],
-      config: {},
-    })
-    expect(plain.assembled.tools.map(tool => tool.name)).not.toContain('bash')
+    expect(selected.assembled.tools.map(tool => tool.name)).toContain('shell')
+    const plain = await surface({ tools, config: {} })
+    expect(plain.assembled.tools.map(tool => tool.name)).toContain('bash')
+    expect(plain.assembled.tools.map(tool => tool.name)).not.toContain('shell')
+    const coding = ProgressiveTools.resolveConfig({ profile: 'coding' }).alwaysVisible
+    expect(coding.filter(pattern => pattern === 'bash')).toHaveLength(1)
   })
 
   // run_code budget shaping needs the PTC executor package, which this native
@@ -124,7 +122,7 @@ describe('remaining cost work', () => {
     const runtime = hosted.ctx.ptcRuntime as BindingRuntime
     runtime.behavior = async (request) => {
       const value = await request.bindings[0]!.functions.tool_dispatch!({
-        name: 'browser_open',
+        tool: 'browser_open',
         arguments: {},
       })
       expect(JSON.stringify(value).length).toBeGreaterThan(body.length)
@@ -177,7 +175,7 @@ describe('remaining cost work', () => {
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
     }, { inject: ['tools', 'systemPrompt'] }))
-  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
     await ctx.systemPrompt.assemble(assembleContextFor(agent, signal))
     await executeOne(ctx, {
       signal,
@@ -192,7 +190,7 @@ describe('remaining cost work', () => {
       signal: aborted.signal,
       callId: ToolCallId('abort-dispatch'),
       name: 'tool_dispatch',
-      arguments: { name: 'browser_open', arguments: {} },
+      arguments: { tool: 'browser_open', arguments: {} },
       agent,
     })
     expect(result.isError).toBe(true)
@@ -238,7 +236,7 @@ describe('remaining cost work', () => {
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
     }, { inject: ['tools', 'systemPrompt'] }))
-  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
     await ctx.systemPrompt.assemble(assembleContextFor(agent, signal))
     await executeOne(ctx, {
       signal,
@@ -252,7 +250,7 @@ describe('remaining cost work', () => {
       signal: controller.signal,
       callId: ToolCallId('cancel-dispatch'),
       name: 'tool_dispatch',
-      arguments: { name: 'browser_open', arguments: {} },
+      arguments: { tool: 'browser_open', arguments: {} },
       agent,
     })
     await ready

@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
 const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-const PACKAGE = '@everclear077/dsh-progressive-tools'
+const PACKAGE = '@mr.robot/dsh-progressive-tools'
 
 interface Node {
   readonly type: unknown

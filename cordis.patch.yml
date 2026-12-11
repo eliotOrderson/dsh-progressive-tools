@@ -1,3 +1,16 @@
+# Bundle defaults. The profile's own cordis.patch.yml is applied after this
+# layer, so a profile row for `dsh-progressive-tools` completely replaces this
+# config; the plugin page updates alwaysVisible in the profile row instead.
 - insert:
-    - id: progressive-tools
-      name: '@everclear077/dsh-progressive-tools'
+    - id: dsh-progressive-tools
+      name: '@mr.robot/dsh-progressive-tools'
+      config:
+        alwaysVisible:
+          - read
+          - edit
+          - bash
+          - skill
+          - write
+          - web_search
+          - todo_write
+          - ask_user_question

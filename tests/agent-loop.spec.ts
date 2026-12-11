@@ -337,7 +337,7 @@ describe('AgentLoop request integration', () => {
       signal,
       callId: ToolCallId('ancestor-global-dispatch'),
       name: 'tool_dispatch',
-      arguments: { name: 'browser_open', arguments: {} },
+      arguments: { tool: 'browser_open', arguments: {} },
       agent,
     })
     expect(globalDispatch.isError).toBe(false)
@@ -357,7 +357,7 @@ describe('AgentLoop request integration', () => {
       signal,
       callId: ToolCallId('ancestor-dispatch'),
       name: 'tool_dispatch',
-      arguments: { name: 'preset_tool', arguments: {} },
+      arguments: { tool: 'preset_tool', arguments: {} },
       agent,
     })
     expect(dispatch.isError).toBe(false)

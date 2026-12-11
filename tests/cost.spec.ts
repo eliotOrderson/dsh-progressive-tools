@@ -51,7 +51,7 @@ async function setup(overrides: ProgressiveConfig = {}, tools: ReturnType<typeof
   await ctx.plugin(Object.assign((inner: Context) => {
     Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
   }, { inject: ['tools', 'systemPrompt'] }))
-  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
   return { ctx, agent }
 }
 
@@ -95,8 +95,10 @@ describe('search and dispatch cost', () => {
     expect(value.families).toHaveLength(1)
     expect(value.matches.every(match => match.groupTools === undefined)).toBe(true)
     expect(value.allDiscoveredTools).toBeUndefined()
-    const rendered = JSON.parse((result.content[0] as { text: string }).text) as { allDiscoveredTools?: unknown }
-    expect(rendered.allDiscoveredTools).toBeUndefined()
+    const rendered = (result.content[0] as { text: string }).text
+    expect(rendered).toContain('browser_open(')
+    expect(rendered).not.toContain('allDiscoveredTools')
+    expect(rendered).not.toContain('protocol')
   })
 
   it('returns an oversized definition with an explicit budget marker', async () => {
@@ -191,7 +193,7 @@ describe('search and dispatch cost', () => {
     await assemble(ctx, agent)
     await execute(ctx, agent, 'tool_search', { query: 'browser_open' }, 'dispatch-search')
     const dispatched = await execute(ctx, agent, 'tool_dispatch', {
-      name: 'browser_open',
+      tool: 'browser_open',
       arguments: {},
     }, 'dispatch-once')
     expect(dispatched.isError).toBe(false)
@@ -232,10 +234,10 @@ describe('search and dispatch cost', () => {
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
     }, { inject: ['tools', 'systemPrompt'] }))
-  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
     await assemble(ctx, agent)
     await execute(ctx, agent, 'tool_search', { query: 'browser' }, 'blocks-search')
-    const opened = await execute(ctx, agent, 'tool_dispatch', { name: 'browser_open', arguments: {} }, 'blocks-open')
+    const opened = await execute(ctx, agent, 'tool_dispatch', { tool: 'browser_open', arguments: {} }, 'blocks-open')
     expect(opened.isError).toBe(false)
     if (!opened.isError) {
       expect(opened.content.map(block => block.type)).toEqual(['text', 'reasoning'])
@@ -245,7 +247,7 @@ describe('search and dispatch cost', () => {
       return next()
     })
     await execute(ctx, agent, 'tool_search', { query: 'browser_fail' }, 'blocks-fail-search')
-    const denied = await execute(ctx, agent, 'tool_dispatch', { name: 'browser_fail', arguments: {} }, 'blocks-deny')
+    const denied = await execute(ctx, agent, 'tool_dispatch', { tool: 'browser_fail', arguments: {} }, 'blocks-deny')
     expect(denied.isError).toBe(true)
     if (denied.isError) expect(denied.error.message).toContain('not approved')
   })
@@ -261,7 +263,7 @@ describe('search and dispatch cost', () => {
     expect(JSON.stringify(second.tools)).toBe(JSON.stringify(first.tools))
     await execute(ctx, agent, 'tool_search', { query: 'browser_open' }, 'budget-search')
     const dispatched = await execute(ctx, agent, 'tool_dispatch', {
-      name: 'browser_open',
+      tool: 'browser_open',
       arguments: {},
     }, 'budget-dispatch')
     expect(dispatched.isError).toBe(false)
@@ -283,7 +285,7 @@ describe('search and dispatch cost', () => {
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(outsider, { id: other.id, session: other, ctx: createScope(inner, outsider).ctx })
     }, { inject: ['tools', 'systemPrompt'] }))
-  emitAgentEvent(ctx, agent, 'agent/created', { source: 'test' })
+  emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
     const blocked = await execute(ctx, outsider, 'tool_result_read', { ref, mode: 'full' }, 'budget-other')
     expect(blocked.isError).toBe(true)
   })
@@ -296,7 +298,7 @@ describe('search and dispatch cost', () => {
     await assemble(ctx, agent)
     await execute(ctx, agent, 'tool_search', { query: 'browser_open' }, 'fallback-search')
     const dispatched = await execute(ctx, agent, 'tool_dispatch', {
-      name: 'browser_open',
+      tool: 'browser_open',
       arguments: {},
     }, 'fallback-dispatch')
     expect(dispatched.isError).toBe(false)
@@ -311,9 +313,12 @@ describe('search and dispatch cost', () => {
     expect(search.isError).toBe(false)
     if (search.isError) return
     expect((search.value as { allDiscoveredTools?: string[] }).allDiscoveredTools).toBeDefined()
-    expect((search.content[0] as { text: string }).text).not.toContain('allDiscoveredTools')
+    const legacyText = (search.content[0] as { text: string }).text
+    const legacyRendered = JSON.parse(legacyText) as { protocol?: string; allDiscoveredTools?: unknown }
+    expect(legacyRendered.protocol).toBe('dsh-progressive-tools/v2')
+    expect(legacyRendered.allDiscoveredTools).toBeUndefined()
     const dispatched = await execute(ctx, agent, 'tool_dispatch', {
-      name: 'browser_open',
+      tool: 'browser_open',
       arguments: {},
     }, 'legacy-dispatch')
     expect(dispatched.isError).toBe(false)
@@ -337,12 +342,12 @@ describe('search and dispatch cost', () => {
   it('keeps the capability summary byte-stable and free of member lists', async () => {
     const { ctx, agent } = await setup()
     const first = await assemble(ctx, agent)
-    const summary = first.sections.find(section => section.name === 'progressive-tools:capabilities')?.text ?? ''
+    const summary = first.sections.find(section => section.name === 'dsh-progressive-tools:capabilities')?.text ?? ''
     expect(summary).toContain('browser:')
     expect(summary).not.toContain('browser_open')
     await execute(ctx, agent, 'tool_search', { query: 'browser' }, 'summary-search')
     const second = await assemble(ctx, agent)
-    expect(second.sections.find(section => section.name === 'progressive-tools:capabilities')?.text).toBe(summary)
+    expect(second.sections.find(section => section.name === 'dsh-progressive-tools:capabilities')?.text).toBe(summary)
     expect(JSON.stringify(second.tools)).toBe(JSON.stringify(first.tools))
   })
 })
@@ -389,6 +394,10 @@ describe('offline cost accounting', () => {
     }], undefined)
     const previous = definitionFingerprint('db_query', 'old', {}, '')
     const next = definitionFingerprint('db_query', 'new', {}, '')
+    // The per-agent salt makes a marker unguessable from public definitions.
+    expect(definitionFingerprint('db_query', 'old', {}, '', 'salt-a')).not.toBe(previous)
+    expect(definitionFingerprint('db_query', 'old', {}, '', 'salt-a'))
+      .not.toBe(definitionFingerprint('db_query', 'old', {}, '', 'salt-b'))
     expect(definitionStillVisible(`prefix ${fullDefinitionId('db_query', previous)}`, 'db_query', previous)).toBe(true)
     expect(definitionStillVisible(`prefix ${fullDefinitionId('db_query', previous)}`, 'db_query', next)).toBe(false)
     expect(summary.paidRun).toBe('not-executed')

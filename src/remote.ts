@@ -65,8 +65,9 @@ function fixedNames(config: ResolvedConfig): ReadonlySet<string> {
 export function catalogSnapshot(
   schemas: readonly CatalogSchema[],
   config: ResolvedConfig,
+  alwaysEnabled: ReadonlySet<string> = new Set(),
 ): CatalogSnapshot {
-  const fixed = fixedNames(config)
+  const fixed = new Set([...fixedNames(config), ...alwaysEnabled])
   const enabled = stableSurfaceNames(schemas, config)
   const tools = schemas
     .filter(schema => schema.name !== 'run_code')
@@ -74,7 +75,7 @@ export function catalogSnapshot(
       name: schema.name,
       description: schema.description,
       fixed: fixed.has(schema.name),
-      enabled: enabled.has(schema.name),
+      enabled: enabled.has(schema.name) || alwaysEnabled.has(schema.name),
     }))
     .sort((left, right) => left.name.localeCompare(right.name))
   return { tools, patterns: [...config.alwaysVisible], autoload: autoloadsSurface(schemas, config) }
@@ -85,6 +86,7 @@ export class ProgressiveToolsCatalog {
     private readonly ctx: Context,
     private readonly config: () => ResolvedConfig,
     private readonly entry: unknown,
+    private readonly ownNames: ((agent: Agent) => ReadonlySet<string>) | undefined = undefined,
   ) {}
 
   /**
@@ -107,9 +109,21 @@ export class ProgressiveToolsCatalog {
     return [...byName.values()]
   }
 
+  /** Agent-scope tools that no restriction can hide, so they stay direct. */
+  private alwaysEnabledNames(): ReadonlySet<string> {
+    const names = new Set<string>()
+    const ownNames = this.ownNames
+    const agents = this.ctx.get('agents') as { list?: () => Agent[] } | undefined
+    if (ownNames === undefined || agents === undefined || typeof agents.list !== 'function') return names
+    for (const agent of agents.list()) {
+      for (const name of ownNames(agent)) names.add(name)
+    }
+    return names
+  }
+
   /** Tools the current composition can expose and the patterns it runs with. */
   catalog(): CatalogSnapshot {
-    return catalogSnapshot(this.schemas(), this.config())
+    return catalogSnapshot(this.schemas(), this.config(), this.alwaysEnabledNames())
   }
 
   /**
@@ -147,7 +161,11 @@ export class ProgressiveToolsCatalog {
  * @param config - reads the resolved config the catalog reports; volatile
  *   fields are re-read on every call so the page never shows a stale surface.
  */
-export function provideCatalogRemote(ctx: Context, config: () => ResolvedConfig): void {
+export function provideCatalogRemote(
+  ctx: Context,
+  config: () => ResolvedConfig,
+  ownNames?: (agent: Agent) => ReadonlySet<string>,
+): void {
   Object.defineProperty(ProgressiveToolsCatalog.prototype, REMOTE_METHODS, {
     value: Object.freeze({
       version: 1,
@@ -161,7 +179,7 @@ export function provideCatalogRemote(ctx: Context, config: () => ResolvedConfig)
     writable: false,
   })
   const entry: unknown = Reflect.get(ctx.fiber as object, 'entry')
-  const remote = new ProgressiveToolsCatalog(ctx, config, entry)
+  const remote = new ProgressiveToolsCatalog(ctx, config, entry, ownNames)
   Reflect.set(remote, 'typertRemote', Object.freeze({
     service: remote,
     serviceKey: CATALOG_REMOTE_NAMESPACE,

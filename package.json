@@ -1,6 +1,6 @@
 {
-  "name": "@everclear077/dsh-progressive-tools",
-  "version": "0.8.0",
+  "name": "@mr.robot/dsh-progressive-tools",
+  "version": "0.9.0",
   "description": "Cache-stable progressive tool discovery and dispatch for DeepSeek Harness",
   "type": "module",
   "main": "lib/index.js",
@@ -11,7 +11,7 @@
       "default": "./lib/index.js"
     },
     "./client": "./client.js",
-    "./icon": "./icon.svg",
+    "./icon": "./assets/icon.svg",
     "./locale/*.json": "./locale/*.json"
   },
   "files": [
@@ -21,14 +21,14 @@
     "locale/*.json",
     "client.js",
     "docs/**/*.md",
+    "docs/assets/**",
     "README.md",
     "README.zh-CN.md",
     "CHANGELOG.md",
     "AGENTS.md",
     "CONTRIBUTING.md",
-    "SECURITY.md",
     "LICENSE",
-    "icon.svg"
+    "assets/icon.svg"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -49,12 +49,12 @@
   "packageManager": "pnpm@11.19.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/everclear077/dsh-progressive-tools.git"
+    "url": "git+https://github.com/eliotOrderson/dsh-progressive-tools.git"
   },
   "bugs": {
-    "url": "https://github.com/everclear077/dsh-progressive-tools/issues"
+    "url": "https://github.com/eliotOrderson/dsh-progressive-tools/issues"
   },
-  "homepage": "https://github.com/everclear077/dsh-progressive-tools#readme",
+  "homepage": "https://github.com/eliotOrderson/dsh-progressive-tools#readme",
   "keywords": [
     "deepseek-harness",
     "dsh",

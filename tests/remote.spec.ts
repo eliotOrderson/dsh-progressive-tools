@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
@@ -121,6 +122,27 @@ describe('catalog Remote', () => {
     await plugin.dispose()
   })
 
+  it('marks agent-scope tools enabled because no restriction can hide them', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    const agent = {} as Agent
+    await ctx.plugin(Object.assign((inner: Context) => {
+      const scope = createScope(inner, agent)
+      Object.assign(agent, { id: 'agent-scope', session: undefined, ctx: scope.ctx })
+      scope.ctx.tools.register(tool('own_tool'))
+    }, { inject: ['tools'] }))
+    ctx.provide('agents', { list: () => [agent] })
+    const plugin = ctx.plugin(ProgressiveTools, { alwaysVisible: ['read'] })
+    await plugin
+
+    const remote = (ctx as unknown as { get(name: string): unknown }).get('progressiveTools') as ProgressiveToolsCatalog
+    const own = remote.catalog().tools.find(entry => entry.name === 'own_tool')
+    expect(own?.enabled).toBe(true)
+    expect(own?.fixed).toBe(true)
+    await plugin.dispose()
+  })
+
   it('reports a missing config editor instead of claiming a save', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt, {})
@@ -130,6 +152,29 @@ describe('catalog Remote', () => {
     const remote = (ctx as unknown as { get(name: string): unknown }).get('progressiveTools') as ProgressiveToolsCatalog
     await expect(remote.setVisible(['read'])).rejects.toThrow('Configuration cannot be saved')
     await plugin.dispose()
+  })
+
+  it('writes the selected list through the config editor and reports it', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    let written: unknown
+    ctx.provide('configEditor', {
+      edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
+        written = change({ mode: 'stable-proxy', alwaysVisible: ['read'] })
+      },
+    })
+    const remote = new ProgressiveToolsCatalog(
+      ctx,
+      () => resolveConfig({}),
+      { id: 'dsh-progressive-tools' },
+      undefined,
+    )
+    await expect(remote.setVisible(['read', 'bash'])).resolves.toEqual({
+      saved: true,
+      patterns: ['read', 'bash'],
+    })
+    expect(written).toEqual({ mode: 'stable-proxy', alwaysVisible: ['read', 'bash'] })
   })
 
   it('re-reads the config provider so a live save is visible immediately', async () => {
