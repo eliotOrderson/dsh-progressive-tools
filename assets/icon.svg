@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" role="img" aria-label="DSH Progressive Tools">
+  <defs>
+    <linearGradient id="dsh-pt-layers" x1="8.5" y1="9" x2="27.5" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a5b4fc"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#dsh-pt-layers)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8.5 7.3 18 14.6 27.5 7.3"/>
+    <path d="M8.5 13.3 18 20.6 27.5 13.3" stroke-opacity="0.68"/>
+  </g>
+  <g fill="none" stroke="#14b8a6" stroke-width="2.3" stroke-linecap="round">
+    <circle cx="18" cy="24.2" r="3.3"/>
+    <path d="M20.3 26.5 23 29.2"/>
+  </g>
+  <circle cx="18" cy="24.2" r="1" fill="#14b8a6"/>
+</svg>
