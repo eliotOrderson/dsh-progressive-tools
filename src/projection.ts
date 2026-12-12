@@ -4,6 +4,10 @@ export const SEARCH_PROTOCOL_V3 = 'dsh-progressive-tools/v3' as const
 export const DISPATCH_PROTOCOL_V2 = 'dsh-progressive-tools/dispatch-v2' as const
 export const DISPATCH_PROTOCOL_V1 = 'dsh-progressive-tools/dispatch-v1' as const
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export interface FamilyMemberView {
   readonly name: string
   readonly contract: 'schema' | 'name-only' | 'skill'
@@ -50,7 +54,7 @@ export function definitionFingerprint(
   salt = '',
 ): string {
   // The per-agent salt keeps a tool description or a tool output from
-  // computing a marker for another definition and hiding its schema.
+  // computing another definition's id and hiding its schema behind a repeat.
   const payload = JSON.stringify({ name, description, parameters, guidance, salt })
   let hash = 5381
   for (let index = 0; index < payload.length; index += 1) {
@@ -63,14 +67,18 @@ export function fullDefinitionId(name: string, fingerprint: string): string {
   return `full:${name}@${fingerprint}`
 }
 
-/** In-history marker paired with the rendered text of a full definition. */
-export function definitionMarker(name: string, fingerprint: string): string {
-  return `@${name}@${fingerprint}`
-}
-
-export function definitionStillVisible(historyText: string, name: string, fingerprint: string): boolean {
-  return historyText.includes(fullDefinitionId(name, fingerprint))
-    || historyText.includes(definitionMarker(name, fingerprint))
+/**
+ * Definition ids for the full matches one search rendered. A repeat match
+ * carries no text of its own, so its record cannot keep the definition visible.
+ */
+export function definitionIdsOf(value: unknown): string[] {
+  if (!isRecord(value) || !Array.isArray(value.matches)) return []
+  const ids: string[] = []
+  for (const match of value.matches) {
+    if (!isRecord(match) || match.loaded !== 'full' || typeof match.definition !== 'string') continue
+    ids.push(match.definition)
+  }
+  return ids
 }
 
 function matchCharacters(match: SearchMatchView, family: FamilyView | undefined): number {
@@ -81,7 +89,7 @@ export function projectSearch(input: {
   readonly query: string
   readonly ranked: readonly DeferredToolMatch[]
   readonly guidance: ReadonlyMap<string, string>
-  readonly historyText: string
+  readonly seenDefinitions: ReadonlySet<string>
   readonly reload: boolean
   readonly repeatDefinitions: 'compact' | 'full'
   readonly maxResultCharacters: number
@@ -101,7 +109,7 @@ export function projectSearch(input: {
     const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance, input.markerSalt)
     const visible = input.repeatDefinitions === 'compact'
       && !input.reload
-      && definitionStillVisible(input.historyText, match.name, fingerprint)
+      && input.seenDefinitions.has(fullDefinitionId(match.name, fingerprint))
     const view = visible
       ? { name: match.name, group: match.group, definition: `repeat:${match.name}@${fingerprint}`, loaded: 'repeat' as const }
       : {
@@ -130,7 +138,7 @@ export function projectSearch(input: {
     const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance, input.markerSalt)
     const visible = input.repeatDefinitions === 'compact'
       && !input.reload
-      && definitionStillVisible(input.historyText, match.name, fingerprint)
+      && input.seenDefinitions.has(fullDefinitionId(match.name, fingerprint))
     if (visible) {
       return {
         name: match.name,
@@ -241,14 +249,4 @@ export function capabilitySummary(catalog: ToolCatalog, maxCharacters: number): 
     : `Deferred capability classes (members are not listed; search to load a definition):\n${lines.join('\n')}`
   if (text.length <= maxCharacters) return text
   return `${text.slice(0, Math.max(0, maxCharacters - 1))}…`
-}
-
-export function historyText(messages: readonly { content?: unknown }[]): string {
-  return messages.map(message => {
-    try {
-      return JSON.stringify(message.content)
-    } catch {
-      return ''
-    }
-  }).join('\n')
 }

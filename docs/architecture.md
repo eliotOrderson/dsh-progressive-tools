@@ -134,15 +134,18 @@ composition changes and may reset the prefix once.
 
 Model-facing search content is compact plain text: one signature line per
 match, the description flattened to one line (cut at its first sentence when it
-exceeds 140 characters, with common abbreviations left alone), a family line,
-and an in-history marker `@<name>@<fingerprint>`. When a flat signature would
-hide nested structure or a constrained scalar such as `pattern` or `format`, a
-`schema:` line carries the canonical parameters; `reload: true` forces it for
-every match. The canonical value keeps the JSON envelope.
+exceeds 140 characters, with common abbreviations left alone), and a family
+line. When a flat signature would hide nested structure or a constrained
+scalar such as `pattern` or `format`, a `schema:` line carries the canonical
+parameters; `reload: true` forces it for every match. The canonical value keeps
+the JSON envelope.
 
-The marker is what lets a repeated search return `loaded: "repeat"` as a
-signature only. Its fingerprint mixes in a per-agent salt, so a tool
-description or tool output cannot compute another definition's marker; the
+A repeated search returns `loaded: "repeat"` as a signature only when an
+earlier search result still on the model-visible surface recorded that
+definition's id in its presentation metadata, and only while that result's body
+is intact. A compacted-away result, a pruner rewrite, and a nested `run_code`
+search never mark a definition visible, so the schema is sent again. Ids embed
+a per-agent salt, so a tool description or tool output cannot forge one; the
 salt is process-local, so a plugin reload re-sends each definition once.
 
 Discovery state is asymmetric: the default search value

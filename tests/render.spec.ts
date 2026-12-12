@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { renderSearchText } from '../src/format.js'
-import { definitionStillVisible } from '../src/projection.js'
 
 const agentTeams = {
   protocol: 'dsh-progressive-tools/v3',
@@ -46,14 +45,20 @@ const agentTeams = {
 describe('search text rendering', () => {
   it('renders signatures, first sentences, and family members without bookkeeping', () => {
     const text = renderSearchText(agentTeams)
-    expect(text).toContain('wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later. @wait_agent@8ff87478')
-    expect(text).toContain('send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation. @send_message@3ba7867b')
+    expect(text).toContain('wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later.')
+    expect(text).toContain('send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation.')
     expect(text).toContain('family agent-teams: team_task_create, wait_agent*, send_message*')
-    expect(text).toContain('(* = schema here; ! = signature only; ~ = Skill contract; others name-only)')
+    expect(text).toContain('(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = dispatchable, definition not in this result — search the exact name)')
     expect(text).not.toContain('"protocol"')
     expect(text).not.toContain('resume')
     expect(text).not.toContain('"definition"')
     expect(text).not.toContain('"loaded"')
+  })
+
+  it('leaves no definition marker in model-facing search text', () => {
+    const text = renderSearchText(agentTeams)
+    expect(text).not.toContain('@wait_agent@')
+    expect(text).not.toContain('@send_message@')
   })
 
   it('keeps optional markers, enums, and array item types', () => {
@@ -129,9 +134,44 @@ describe('search text rendering', () => {
     expect(text).toContain('  browser_open, browser_click')
   })
 
+  it('renders status without claiming catalog estimates', () => {
+    const text = renderSearchText({
+      action: 'status',
+      matches: [],
+      groups: [{ id: 'browser', description: '', tools: ['browser_open'] }],
+    })
+    expect(text).toContain('catalog: 1 tools in 1 families')
+    expect(text).not.toMatch(/estimate|token/i)
+  })
+
+  it('documents every family marker the renderer emits', () => {
+    const text = renderSearchText({
+      action: 'search',
+      matches: [{ name: 'loaded_tool', group: 'demo', loaded: 'repeat' }],
+      families: [{
+        id: 'demo',
+        tools: [
+          { name: 'loaded_tool', contract: 'schema' },
+          { name: 'schema_tool', contract: 'schema' },
+          { name: 'skill_tool', contract: 'skill' },
+          { name: 'plain_tool', contract: 'name-only' },
+        ],
+      }],
+    })
+    expect(text).toContain('family demo: loaded_tool!, schema_tool*, skill_tool~, plain_tool')
+    const legend = text.split('\n').find(line => line.startsWith('(')) ?? ''
+    expect(legend).toContain('* = schema in this result')
+    expect(legend).toContain('! = already in history')
+    expect(legend).toContain('~ = Skill contract')
+    expect(legend).toContain('unmarked = dispatchable')
+    expect(legend).toContain('definition not in this result')
+    expect(legend).not.toContain('schema unseen')
+    expect(legend).toContain('search the exact name')
+  })
+
   it('keeps the no-match safeguard and budget notices', () => {
     const empty = renderSearchText({ action: 'search', query: 'nope', matches: [], families: [] })
-    expect(empty).toContain('No deferred tool matched "nope". Do not invent a call; search a more specific capability query.')
+    expect(empty).toContain('No deferred tool matched "nope". If that was an exact tool name, it is not in the catalog; otherwise retry with task-oriented capability words. Do not invent a call.')
     const budget = renderSearchText({
       action: 'search',
       query: 'many',
@@ -198,13 +238,5 @@ describe('search text rendering', () => {
     })
     expect(text.length).toBeLessThan(400)
     expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u)
-  })
-
-  it('binds the in-history marker to the tool name', () => {
-    expect(definitionStillVisible('notes_read() — see @db_query@deadbeef', 'db_query', 'deadbeef')).toBe(true)
-    expect(definitionStillVisible('notes_read() — see @db_query@deadbeef', 'other_tool', 'deadbeef')).toBe(false)
-    expect(definitionStillVisible('notes_read() — see @db_query@deadbeef', 'db_query', 'cafebabe')).toBe(false)
-    expect(definitionStillVisible('old log {"definition":"full:db_query@deadbeef"}', 'db_query', 'deadbeef')).toBe(true)
-    expect(definitionStillVisible('nothing here', 'db_query', 'deadbeef')).toBe(false)
   })
 })

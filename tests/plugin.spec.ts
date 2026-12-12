@@ -135,15 +135,24 @@ describe('progressive tools plugin', () => {
     expect(first.tools.map(schema => schema.name)).not.toContain('browser_open')
   })
 
-  it('tells the model not to search merely to prove a named tool is missing', async () => {
+  it('tells the model to search capabilities instead of confirming guessed names', async () => {
     const { agent, ctx } = await setup()
     const assembled = await assemble(ctx, agent)
     const text = assembled.sections.find(section => section.name === 'dsh-progressive-tools:discovery')?.text ?? ''
-    expect(text).toContain('refused without searching')
     expect(text).toContain('needed capability class')
-    expect(text).not.toContain('Do not claim a capability is unavailable before searching')
+    expect(text).toContain('One search also exposes the whole family')
+    expect(text).toContain('do not search a name you invented just to confirm it exists')
+    expect(text).not.toContain('should be refused without searching')
     expect(assembled.tools.find(schema => schema.name === 'tool_search')?.description)
-      .toContain('refuse invented or uncallable names')
+      .toContain('Do not search merely to confirm a guessed name')
+  })
+
+  it('omits the family hint when family discovery is matched', async () => {
+    const { agent, ctx } = await setup(undefined, { familyDiscovery: 'matched' })
+    const assembled = await assemble(ctx, agent)
+    const text = assembled.sections.find(section => section.name === 'dsh-progressive-tools:discovery')?.text ?? ''
+    expect(text).toContain('needed capability class')
+    expect(text).not.toContain('One search also exposes the whole family')
   })
 
   it('returns no schemas when an exact-name search misses the catalog', async () => {

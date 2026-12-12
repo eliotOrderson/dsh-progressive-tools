@@ -50,7 +50,7 @@ selects `stable-proxy` or `dynamic`. The host owns session format migration.
 | `legacyResults` | boolean | `false` | Restore the v2 search value and the v1 dispatch envelope that repeats `content`. Output only: the dispatch input is always `{tool, arguments}`. |
 | `maxResultCharacters` | integer | `12000` | Search budget measured on the serialized `{match, family}` value. Schemas are not truncated; one oversized definition is still returned. |
 | `profile` | `default` \| `coding` \| `auto` | `default` | `coding` adds terminal-tool patterns; `auto` only when a matching tool exists at the first assembly. An explicit `alwaysVisible` list that differs from the default wins. |
-| `repeatDefinitions` | `compact` \| `full` | `compact` | Return a short notice when the same definition is still in history. The marker is salted per agent, so a plugin reload returns full definitions once. `reload: true` forces the schema. |
+| `repeatDefinitions` | `compact` \| `full` | `compact` | Return a short notice when the same definition is still in history. The recorded definition id is salted per agent, so a plugin reload returns full definitions once. `reload: true` forces the schema; a compacted, pruned, or nested result re-sends it. |
 | `capabilitySummaryCharacters` | integer | `1500` | Budget for the frozen capability summary. It lists classes, not members. |
 | `resultBudget` | boolean | `false` | `stable-proxy` only: budget model-visible direct `tool_dispatch` text, shorten `run_code` model text, and register `tool_result_read`. Program values are not truncated. |
 | `resultBudgetCharacters` | integer | `8000` | Direct-dispatch model-text budget used when `resultBudget` is on. |

@@ -107,15 +107,15 @@ The model gets compact plain text, one signature per match plus one family
 line:
 
 ```text
-wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later. @wait_agent@8ff87478
-send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation. @send_message@3ba7867b
+wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later.
+send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation.
 
 family agent-teams: team_task_create, wait_agent*, send_message*
-(* = schema here; ! = signature only; ~ = Skill contract; others name-only)
+(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = dispatchable, definition not in this result — search the exact name)
 ```
 
-`?` marks an optional parameter and enums render as `"a" | "b"`. The
-`@<name>@<fingerprint>` marker lets a repeated search stay a signature. When a
+`?` marks an optional parameter and enums render as `"a" | "b"`. A definition
+already shown earlier in the session returns as a signature only. When a
 signature would hide nested structure or a constrained scalar, the canonical
 schema follows on a `schema:` line; `reload: true` forces it for every match.
 The canonical result value stays JSON for programs and resume.

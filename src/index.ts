@@ -67,9 +67,9 @@ import {
 import type { ProgressiveState } from './state.js'
 import {
   capabilitySummary,
+  definitionIdsOf,
   DISPATCH_PROTOCOL_V1,
   DISPATCH_PROTOCOL_V2,
-  historyText,
   projectSearch,
   SEARCH_PROTOCOL_V3,
 } from './projection.js'
@@ -584,6 +584,41 @@ function toolResultContent(message: unknown): { callId: string; isError: boolean
   }
 }
 
+/**
+ * Definition ids whose full text is still on the model-visible surface. Only the
+ * first stored result for a call counts, and only while its content is intact:
+ * compaction and pruner rewrites remove the text without rewriting the event's
+ * metadata. Nested run_code results never count because the program decides
+ * whether the model sees their text.
+ */
+function seenDefinitionIds(agent: Agent): Set<string> {
+  const visible = new Map<string, string>()
+  for (const message of agent.session.deriveMessages()) {
+    const result = toolResultContent(message)
+    if (result !== undefined) visible.set(result.callId, JSON.stringify((message as { content?: unknown }).content))
+  }
+  const stored = new Map<string, { readonly content: string; readonly meta: unknown }>()
+  for (const event of agent.session.snapshotEvents()) {
+    if (event.type !== 'tool/result') continue
+    const data = (event as unknown as { data?: unknown }).data
+    if (!isRecord(data) || !isRecord(data.message)) continue
+    const result = toolResultContent(data.message)
+    if (result === undefined || stored.has(result.callId)) continue
+    stored.set(result.callId, { content: JSON.stringify(data.message.content), meta: data.meta })
+  }
+  const ids = new Set<string>()
+  for (const [callId, entry] of stored) {
+    if (visible.get(callId) !== entry.content) continue
+    addDefinitionIds(ids, entry.meta)
+  }
+  return ids
+}
+
+function addDefinitionIds(target: Set<string>, meta: unknown): void {
+  if (!isRecord(meta)) return
+  for (const id of stringArray(meta.definitions) ?? []) target.add(id)
+}
+
 function skillNameFromArguments(value: unknown): string | undefined {
   const parsed = parseJson(value)
   if (!isRecord(parsed)) return undefined
@@ -778,7 +813,7 @@ export function apply(ctx: Context, input: Config): void {
       }
     }
     if (tool === undefined) {
-      throw new Error(`${dispatchToolName} needs "tool": the exact target name returned by tool_search (at the top level, not inside "arguments")`)
+      throw new Error(`${dispatchToolName} needs "tool": the exact target name from discovery (at the top level, not inside "arguments")`)
     }
     if (toolArguments === undefined) return { tool, arguments: {} }
     if (!isRecord(toolArguments)) {
@@ -1071,6 +1106,7 @@ export function apply(ctx: Context, input: Config): void {
         protocol: SEARCH_PROTOCOL_V3,
         action: value.action === 'status' ? 'status' : 'search',
         discoveredTools: [...discovered],
+        definitions: definitionIdsOf(value),
         omittedDefinitionTokens: omitted,
         estimatedSavedTokens: omitted,
       }
@@ -1108,7 +1144,7 @@ export function apply(ctx: Context, input: Config): void {
       query,
       ranked: matches,
       guidance: state.guidance,
-      historyText: historyText(state.agent.session.deriveMessages()),
+      seenDefinitions: seenDefinitionIds(state.agent),
       reload,
       repeatDefinitions: config.repeatDefinitions,
       maxResultCharacters: config.maxResultCharacters,
@@ -1183,16 +1219,16 @@ export function apply(ctx: Context, input: Config): void {
   if (config.mode === 'stable-proxy') {
     ctx.tools.register(defineTool({
       name: config.toolName,
-      description: `Search deferred tools by task-oriented capability when the visible tools cannot do the work. Do not use this only to prove that a requested name is missing; refuse invented or uncallable names from the visible surface.`,
+      description: `Search deferred tools by task-oriented capability when the visible tools cannot do the work. Do not search merely to confirm a guessed name.`,
       parameters: {
         query: {
           type: 'string',
-          description: 'Task-oriented capability query. Include the object, action, or service involved. Do not pass an invented tool name just to confirm it is absent.',
+          description: 'Task-oriented capability query. Include the object, action, or service involved.',
         },
         action: {
           type: 'string',
           enum: ['search', 'status'],
-          description: `Search definitions, or use status to list every deferred family and catalog estimates. Defaults to search.${config.statusGrantsDiscovery ? ' Status also makes every listed name dispatchable.' : ''}`,
+          description: `Search definitions, or use status to list every deferred family and its member names. Defaults to search.${config.statusGrantsDiscovery ? ' Status also makes every listed name dispatchable.' : ' Browsing does not grant dispatch; search a listed name to load it.'}`,
         },
         max_results: {
           type: 'integer',
@@ -1242,12 +1278,12 @@ export function apply(ctx: Context, input: Config): void {
 
     ctx.tools.register(defineTool({
       name: config.dispatchToolName,
-      description: `Execute one exact tool returned by ${config.toolName}. The target name goes in the top-level "tool" field and the target's parameters go in "arguments", for example {"tool":"browser_open","arguments":{"url":"https://example.com"}}. Omit "arguments" when the target takes no parameters. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
+      description: `Execute one deferred tool after ${config.toolName} discovery exposed its name: an exact match, a family member, a Skill binding, or a status listing that grants dispatch. The target name goes in the top-level "tool" field and the target's parameters go in "arguments", for example {"tool":"browser_open","arguments":{"url":"https://example.com"}}. Omit "arguments" when the target takes no parameters. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
       parameters: {
         tool: {
           type: 'string',
           required: true,
-          description: `Exact target name returned by ${config.toolName}, at the top level of this call (not inside "arguments").`,
+          description: `Exact target name exposed by discovery, at the top level of this call (not inside "arguments").`,
         },
         arguments: {
           type: 'object',
@@ -1398,7 +1434,7 @@ export function apply(ctx: Context, input: Config): void {
     ctx.systemPrompt.section({
       name: 'dsh-progressive-tools:discovery',
       order: 140,
-      text: `Only the common tools are listed initially. When the task needs another capability, call ${config.toolName} with a task-oriented query; then call ${config.dispatchToolName} with the exact name in its "tool" field and schema-valid arguments. Tool names mentioned elsewhere in this prompt but not listed as callable must be discovered the same way before dispatch. Use action "status" to browse the complete deferred catalog. Search before declaring a needed capability class unavailable. Do not search merely to prove a named tool is missing: invented names, and names that are not on the visible surface when a refusal is enough, should be refused without searching. A program result from ${config.dispatchToolName} is { protocol, tool, value }; value is the target canonical value. Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`,
+      text: `Only the common tools are listed initially. When the task needs another capability, call ${config.toolName} with a task-oriented query; then call ${config.dispatchToolName} with the exact name in its "tool" field and schema-valid arguments. ${config.familyDiscovery === 'family' ? 'One search also exposes the whole family: dispatch a listed sibling directly; when its schema is not in the result, search its exact name first. ' : ''}Tool names mentioned elsewhere in this prompt, in a Skill, or in an error message must be discovered the same way before dispatch; do not search a name you invented just to confirm it exists. Use action "status" to browse the complete deferred catalog. Search before declaring a needed capability class unavailable. A program result from ${config.dispatchToolName} is { protocol, tool, value }; value is the target canonical value. Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`,
     })
 
     ctx.tools.guard((execution) => {

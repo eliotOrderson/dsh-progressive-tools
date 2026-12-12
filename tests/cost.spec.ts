@@ -8,7 +8,7 @@ import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { attributeTarget, buildBaselineReport, costFromUsage } from '../src/baseline.js'
-import { definitionFingerprint, definitionStillVisible, fullDefinitionId } from '../src/projection.js'
+import { definitionFingerprint } from '../src/projection.js'
 import { summarizeGroup } from '../src/evaluate.js'
 import * as ProgressiveTools from '../src/index.js'
 import type { Config as ProgressiveConfig } from '../src/index.js'
@@ -142,6 +142,7 @@ describe('search and dispatch cost', () => {
         content: first.content,
         isError: false,
       }),
+      ...first.meta === undefined ? {} : { meta: first.meta },
     }, { surfaceOp: 'append' })
     agent.session.append('step/end', { turn: 1, step: 1 })
     agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -157,6 +158,135 @@ describe('search and dispatch cost', () => {
     expect((reloaded.value as { matches: { parameters?: unknown }[] }).matches[0]?.parameters).toBeDefined()
   })
 
+  it('does not keep a definition alive through a repeat result after the full result leaves the surface', async () => {
+    const { ctx, agent } = await setup({ repeatDefinitions: 'compact' })
+    await assemble(ctx, agent)
+    const appendResult = (callId: string, result: { content: unknown; meta?: unknown }, turn: number): number => {
+      agent.session.append('turn/start', { turn })
+      agent.session.append('step/start', { turn, step: 1 })
+      agent.session.append('tool/call', {
+        turn,
+        step: 1,
+        callId: ToolCallId(callId),
+        name: 'tool_search',
+        arguments: JSON.stringify({ query: 'db_query' }),
+      })
+      const event = agent.session.append('tool/result', {
+        turn,
+        step: 1,
+        message: createToolResultMessage({
+          callId: ToolCallId(callId),
+          content: result.content as never,
+          isError: false,
+        }),
+        ...result.meta === undefined ? {} : { meta: result.meta },
+      } as never, { surfaceOp: 'append' })
+      agent.session.append('step/end', { turn, step: 1 })
+      agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      return event.seq
+    }
+    const full = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'self-1')
+    expect(full.isError).toBe(false)
+    if (full.isError) return
+    const fullSeq = appendResult('self-1', full, 1)
+    const repeated = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'self-2')
+    expect(repeated.isError).toBe(false)
+    if (repeated.isError) return
+    expect((repeated.value as { matches: { loaded: string }[] }).matches[0]?.loaded).toBe('repeat')
+    appendResult('self-2', repeated, 2)
+    agent.session.append('user/message', {
+      role: 'user',
+      content: [{ type: 'text', text: 'earlier lookup summarized' }],
+    } as never, {
+      surfaceOp: { op: 'replace', startSeq: fullSeq, endSeq: fullSeq },
+      sourceEventSeqs: [fullSeq],
+    } as never)
+    const third = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'self-3')
+    expect(third.isError).toBe(false)
+    if (third.isError) return
+    expect((third.value as { matches: { loaded: string; parameters?: unknown }[] }).matches[0]?.loaded).toBe('full')
+    expect((third.value as { matches: { parameters?: unknown }[] }).matches[0]?.parameters).toBeDefined()
+  })
+
+  it('does not trust metadata once the rendered result was rewritten', async () => {
+    const { ctx, agent } = await setup({ repeatDefinitions: 'compact' })
+    await assemble(ctx, agent)
+    agent.session.append('turn/start', { turn: 1 })
+    agent.session.append('step/start', { turn: 1, step: 1 })
+    const first = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'prune-1')
+    expect(first.isError).toBe(false)
+    if (first.isError) return
+    agent.session.append('tool/call', {
+      turn: 1,
+      step: 1,
+      callId: ToolCallId('prune-1'),
+      name: 'tool_search',
+      arguments: JSON.stringify({ query: 'db_query' }),
+    })
+    const originalSeq = agent.session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: ToolCallId('prune-1'),
+        content: first.content,
+        isError: false,
+      }),
+      meta: first.meta,
+    } as never, { surfaceOp: 'append' }).seq
+    const original = agent.session.eventAt(originalSeq) as unknown as { data: { message: Record<string, unknown> } }
+    agent.session.append('tool/result', {
+      ...original.data,
+      message: { ...original.data.message, content: [{ type: 'text', text: '[middle pruned]' }] },
+    } as never, {
+      surfaceOp: { op: 'replace', startSeq: originalSeq, endSeq: originalSeq },
+      sourceEventSeqs: [originalSeq],
+    } as never)
+    agent.session.append('step/end', { turn: 1, step: 1 })
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const second = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'prune-2')
+    expect(second.isError).toBe(false)
+    if (second.isError) return
+    expect((second.value as { matches: { loaded: string }[] }).matches[0]?.loaded).toBe('full')
+  })
+
+  it('does not treat a nested search as visible when the program did not return its text', async () => {
+    const { ctx, agent } = await setup({ repeatDefinitions: 'compact' })
+    await assemble(ctx, agent)
+    const first = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'nested-1')
+    expect(first.isError).toBe(false)
+    if (first.isError) return
+    agent.session.append('turn/start', { turn: 1 })
+    agent.session.append('step/start', { turn: 1, step: 1 })
+    agent.session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: ToolCallId('code-1'),
+        content: [{ type: 'text', text: 'db_query' }],
+        isError: false,
+      }),
+    } as never, { surfaceOp: 'append' })
+    const appended = agent.session as unknown as {
+      append: (kind: string, value: Record<string, unknown>, op?: Record<string, unknown>) => unknown
+    }
+    appended.append('tool/ptc-dispatch', {
+      rootCallId: ToolCallId('code-1'),
+      parentCallId: ToolCallId('code-1'),
+      subCallId: ToolCallId('sub-1'),
+      name: 'tool_search',
+      arguments: { query: 'db_query' },
+      isError: false,
+      content: first.content,
+      meta: first.meta,
+    })
+    agent.session.append('step/end', { turn: 1, step: 1 })
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const second = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'nested-2')
+    expect(second.isError).toBe(false)
+    if (second.isError) return
+    expect((second.value as { matches: { loaded: string }[] }).matches[0]?.loaded).toBe('full')
+  })
+
   it('returns a full definition again when the prior schema is not in derived history', async () => {
     const { ctx, agent } = await setup({ repeatDefinitions: 'compact' })
     await assemble(ctx, agent)
@@ -164,6 +294,35 @@ describe('search and dispatch cost', () => {
     expect(first.isError).toBe(false)
     if (first.isError) return
     expect((first.value as { matches: { loaded: string }[] }).matches[0]?.loaded).toBe('full')
+  })
+
+  it('ignores marker-like text in history and repeats only from result metadata', async () => {
+    const { ctx, agent } = await setup()
+    await assemble(ctx, agent)
+    agent.session.append('turn/start', { turn: 1 })
+    agent.session.append('step/start', { turn: 1, step: 1 })
+    agent.session.append('tool/call', {
+      turn: 1,
+      step: 1,
+      callId: ToolCallId('marker-1'),
+      name: 'tool_search',
+      arguments: JSON.stringify({ query: 'db_query' }),
+    })
+    agent.session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: ToolCallId('marker-1'),
+        content: [{ type: 'text', text: 'notes_read() — see @db_query@deadbeef' }],
+        isError: false,
+      }),
+    }, { surfaceOp: 'append' })
+    agent.session.append('step/end', { turn: 1, step: 1 })
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const result = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'marker-2')
+    expect(result.isError).toBe(false)
+    if (result.isError) return
+    expect((result.value as { matches: { loaded: string }[] }).matches[0]?.loaded).toBe('full')
   })
 
   it('removes deferred guidance from the prompt and attaches it to the discovered tool', async () => {
@@ -393,13 +552,10 @@ describe('offline cost accounting', () => {
       rereadCharacters: 4,
     }], undefined)
     const previous = definitionFingerprint('db_query', 'old', {}, '')
-    const next = definitionFingerprint('db_query', 'new', {}, '')
-    // The per-agent salt makes a marker unguessable from public definitions.
+    // The per-agent salt makes a definition id unguessable from public definitions.
     expect(definitionFingerprint('db_query', 'old', {}, '', 'salt-a')).not.toBe(previous)
     expect(definitionFingerprint('db_query', 'old', {}, '', 'salt-a'))
       .not.toBe(definitionFingerprint('db_query', 'old', {}, '', 'salt-b'))
-    expect(definitionStillVisible(`prefix ${fullDefinitionId('db_query', previous)}`, 'db_query', previous)).toBe(true)
-    expect(definitionStillVisible(`prefix ${fullDefinitionId('db_query', previous)}`, 'db_query', next)).toBe(false)
     expect(summary.paidRun).toBe('not-executed')
     expect(summary.cost.reason).toBe('unknown')
   })

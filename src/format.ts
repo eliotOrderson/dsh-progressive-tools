@@ -103,13 +103,6 @@ function parameterList(parameters: unknown): string {
     .join(', ')
 }
 
-/** `@<name>@<fingerprint>`; parse the canonical `full:<name>@<fingerprint>` id. */
-function definitionMarkerOf(definition: unknown): string | undefined {
-  if (typeof definition !== 'string') return undefined
-  const parsed = /^(?:full|repeat):(.+)@([0-9a-f]+)$/u.exec(definition)
-  return parsed === null ? undefined : `@${parsed[1]}@${parsed[2]}`
-}
-
 function renderMatch(match: unknown, options: { full: boolean }): string[] | undefined {
   if (!isRecord(match)) return undefined
   const name = text(match.name)
@@ -121,13 +114,9 @@ function renderMatch(match: unknown, options: { full: boolean }): string[] | und
   const lines = [loaded ? `${head}  (signature already in history)` : head]
   const guidance = oneLine(match.guidance, GUIDANCE_LIMIT)
   if (guidance !== undefined) lines.push(`  ${guidance}`)
-  if (!loaded) {
-    const marker = definitionMarkerOf(match.definition)
-    if (marker !== undefined) lines[0] = `${lines[0]} ${marker}`
-    if (options.full || schemaRequired(match.parameters)) {
-      const schema = JSON.stringify(match.parameters)
-      if (schema !== undefined) lines.push(`  schema: ${schema}`)
-    }
+  if (!loaded && (options.full || schemaRequired(match.parameters))) {
+    const schema = JSON.stringify(match.parameters)
+    if (schema !== undefined) lines.push(`  schema: ${schema}`)
   }
   return lines
 }
@@ -201,14 +190,14 @@ export function renderSearchText(value: unknown, options: { full?: boolean } = {
   if (renderedFamilies.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(...renderedFamilies)
-    lines.push('(* = schema here; ! = signature only; ~ = Skill contract; others name-only)')
+    lines.push('(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = dispatchable, definition not in this result — search the exact name)')
   }
   renderBudget(value, lines)
   if (matches.length === 0) {
     const query = text(value.query)
     lines.push(query === undefined
-      ? 'No deferred tool matched. Do not invent a call; search a more specific capability query.'
-      : `No deferred tool matched "${query}". Do not invent a call; search a more specific capability query.`)
+      ? 'No deferred tool matched. Do not invent a call; retry with task-oriented capability words.'
+      : `No deferred tool matched "${query}". If that was an exact tool name, it is not in the catalog; otherwise retry with task-oriented capability words. Do not invent a call.`)
   }
   return lines.length === 0 ? 'No deferred tool matched.' : lines.join('\n')
 }

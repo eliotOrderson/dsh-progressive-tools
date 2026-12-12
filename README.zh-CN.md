@@ -97,17 +97,17 @@ dsh web
 模型看到的是紧凑纯文本，一行一个签名，外加一行家族成员：
 
 ```text
-wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later. @wait_agent@8ff87478
-send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation. @send_message@3ba7867b
+wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later.
+send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation.
 
 family agent-teams: team_task_create, wait_agent*, send_message*
-(* = schema here; ! = signature only; ~ = Skill contract; others name-only)
+(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = dispatchable, definition not in this result — search the exact name)
 ```
 
-`?` 表示可选参数，枚举渲染成 `"a" | "b"`。末尾的 `@<name>@<fingerprint>` 标记让
-重复搜索只返回签名。当签名会掩盖嵌套结构或带约束的标量时，会多一行 `schema:`
-给出 canonical 参数；`reload: true` 强制所有命中都带 schema。canonical 值仍是
-JSON，供程序和 resume 使用。
+`?` 表示可选参数，枚举渲染成 `"a" | "b"`。已在会话中展示过的定义，重复搜索只
+返回签名。当签名会掩盖嵌套结构或带约束的标量时，会多一行 `schema:` 给出
+canonical 参数；`reload: true` 强制所有命中都带 schema。canonical 值仍是 JSON，
+供程序和 resume 使用。
 
 分发把精确名字放在 `tool`，目标参数放在 `arguments`；目标没有参数时省略
 `arguments`：

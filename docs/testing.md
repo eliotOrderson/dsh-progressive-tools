@@ -25,7 +25,7 @@ executor. `pnpm run baseline` is a character measurement, not a paid task run.
 | `cost.spec.ts` | Exact search, family shape, budgets, guidance, dispatch envelopes, result reads, coding profile, offline cost accounting |
 | `baseline-cli.spec.ts` | Deterministic character report for direct content and whole-object program returns |
 | `remaining.spec.ts` | Autoload, auto profile, `run_code` model budget, cancellation, deferred-protocol probe, offline arms |
-| `render.spec.ts` | Compact rendering: signatures, enums, nested and constrained schemas, repeat markers, budget notices, sentence cuts, truncation |
+| `render.spec.ts` | Compact rendering: signatures, enums, nested and constrained schemas, repeat notes, budget notices, sentence cuts, truncation |
 | `remote.spec.ts` | Management-page catalog snapshot, multi-scope union, live config provider, `setVisible` write through the editor and missing-editor rejection |
 | `client-page.spec.ts` | Management-page registration, grouping, switch rewriting, save failure/recovery, autoload lock |
 | `docs.spec.ts` | Relative markdown links resolve, regression rows name live tests, changelog version matches `package.json` |
@@ -41,7 +41,12 @@ Each symptom below appeared in a real session before it was fixed.
 | A visible agent-scope tool is denied as deferred | `plugin.spec.ts` › keeps agent-scope tools directly callable instead of deferring them | Agent-scope registrations are always direct and excluded from the deferred catalog |
 | Discovery is lost after resuming a Code Mode search | `plugin.spec.ts` › restores discovery from a nested compact result through presentation meta | Restore from `tool/ptc-dispatch` metadata, not from parsing the plain-text body |
 | A tool card reports the dispatcher instead of the target | `plugin.spec.ts` › rejects a name-only dispatch and unwraps a self-wrapped call | Presentation metadata resolves the unwrapped target |
-| A repeat hides a schema the model never saw | `render.spec.ts` › binds the in-history marker to the tool name | Markers carry a salted per-agent fingerprint another definition cannot forge |
+| A repeat hides a schema the model never saw | `cost.spec.ts` › ignores marker-like text in history and repeats only from result metadata | Repeat ids come from salted presentation metadata, not from model text |
+| A repeat record keeps a compacted-away schema hidden | `cost.spec.ts` › does not keep a definition alive through a repeat result after the full result leaves the surface | Only an intact result body proves the definition is visible |
+| A pruned result keeps its schema hidden | `cost.spec.ts` › does not trust metadata once the rendered result was rewritten | Compare the visible body with the stored body before trusting metadata |
+| A nested search hides a schema the program never returned | `cost.spec.ts` › does not treat a nested search as visible when the program did not return its text | Nested `run_code` results never prove model visibility |
+| The prompt promises family discovery when the mode is `matched` | `plugin.spec.ts` › omits the family hint when family discovery is matched | Prompt claims match the active discovery mode |
+| The legend calls a sibling's schema unseen while it is in history | `render.spec.ts` › documents every family marker the renderer emits | The legend claims only what this result can show |
 | A switch saves but the row stays in the same group | `client-page.spec.ts` › moves a toggled tool between the groups without remounting | Groups derive from the live pattern list, not load-time catalog flags |
 | Two quick switches bring a just-disabled tool back | `client-page.spec.ts` › does not resurrect a disabled tool on the next toggle | Pattern rewriting starts from the live list, never a stale snapshot |
 | A save reports success although the answer was lost | `client-page.spec.ts` › keeps the flip when the answer is lost but the write landed | Confirmation polls the reloaded Host state instead of trusting the RPC answer |
