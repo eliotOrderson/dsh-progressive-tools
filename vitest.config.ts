@@ -1,7 +1,10 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    // Experimental worktrees keep stale snapshots of this suite; Vitest's
+    // default exclude covers only node_modules and .git.
+    exclude: [...configDefaults.exclude, '**/.worktrees/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],
