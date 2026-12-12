@@ -65,6 +65,8 @@ export interface ToolGroup {
   readonly tools: readonly CatalogTool[]
   readonly estimatedTokens: number
   readonly searchText: string
+  /** True when the group was inferred from a shared name prefix. */
+  readonly automatic: boolean
 }
 
 export interface ToolCatalog {

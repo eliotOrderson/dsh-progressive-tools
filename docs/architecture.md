@@ -53,10 +53,16 @@ hidden-tool slot (`tool:<name>` or `tool:<name>:...`).
 The catalog keeps detached model-facing definitions in process memory. Search
 operates on individual tools: name, description, nested parameter keys,
 constants, enums, and family metadata. Ranking combines exact-name and
-contained-label bonuses with a deterministic BM25-style lexical score; CJK text
-is additionally tokenized into character bigrams. An identifier query with no
+word-boundary contained-label bonuses with a deterministic BM25-style lexical
+score. Common function words are dropped from tool queries, and a built-in alias table maps
+Chinese phrases and common English paraphrases to the vocabulary tool authors
+use before scoring. CJK text is additionally tokenized into character bigrams. An identifier query with no
 catalog name hit returns nothing instead of filling `maxResults` from shared
 tokens.
+
+Uppercase abbreviations such as `US`, `IT`, and `ME` resolve by name; their
+lowercase forms are pronouns and match nothing. Dotted or separator variants
+(`U.S.`, `u_s`) are treated as ordinary text rather than abbreviations.
 
 A search returns at most `maxResults` exact definitions and stops at
 `maxResultCharacters`; schemas are never cut. One oversized definition is

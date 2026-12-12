@@ -33,6 +33,28 @@ export const DEFAULT_ALWAYS_VISIBLE = [
   'ask_user_question',
 ] as const
 
+/**
+ * Query-side term expansion. Chinese phrases map to the English vocabulary used
+ * in tool definitions, and common English paraphrases map to the vocabulary
+ * tool authors use. Applied to queries only, never to definitions.
+ */
+export const DEFAULT_QUERY_ALIASES: Readonly<Record<string, string>> = {
+  打开: 'open navigate', 网页: 'page url web', 页面: 'page', 点击: 'click', 按钮: 'button',
+  截屏: 'screenshot', 截个屏: 'screenshot', 截图: 'screenshot',
+  输入框: 'input', 打字: 'type', 标签页: 'tab tabs', 标签: 'tab tab',
+  窗口: 'window', 调大: 'resize', 读取: 'read', 文件: 'file files', 内容: 'content',
+  新建: 'create new', 文件夹: 'directory folder dir', 搜索: 'search', 文件名: 'filename files',
+  看看: 'check status', 状态: 'status', 提交: 'commit commits', 代码: 'code', 跑一下: 'run', 运行: 'run',
+  测试: 'test tests', 查看: 'list view', 任务: 'task tasks', 看板: 'board boards',
+  评论: 'comment comments', 移到: 'move', 待审核: 'review', 文档: 'document documents',
+  转成: 'convert', 图片: 'image images', 网络: 'web', 等待: 'wait', 等一下: 'wait', 对方: 'agent agents',
+  回复: 'reply replies', 列出: 'list', 未关闭: 'open', 问题: 'issue issues', 数据库: 'database',
+  schedule: 'calendar event', appointment: 'event', meeting: 'event', call: 'event',
+  deck: 'slides presentation', presentation: 'slides', spreadsheet: 'sheets',
+  inbox: 'mail', email: 'mail', folder: 'directory', screenshot: 'image',
+  website: 'page', navigate: 'open',
+}
+
 /** Terminal and long-task tools added by the optional coding profile when registered. */
 export const CODING_PROFILE_PATTERNS = [
   'bash',

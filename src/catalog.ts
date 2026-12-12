@@ -1,3 +1,4 @@
+import { DEFAULT_QUERY_ALIASES } from './defaults.js'
 import type {
   CatalogTool,
   DeferredToolMatch,
@@ -43,6 +44,44 @@ function tokens(value: string): string[] {
   return result
 }
 
+const QUERY_STOPWORDS: ReadonlySet<string> = new Set([
+  'a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'with', 'and', 'or', 'is', 'are',
+  'do', 'does', 'my', 'me', 'i', 'it', 'this', 'that', 'at', 'by', 'from', 'into',
+  'onto', 'as', 'be', 'can', 'should', 'need', 'want', 'please', 'some',
+  'how', 'what', 'which', 'where', 'when', 'why', 'who', 'whom', 'whose',
+  'you', 'your', 'yours', 'we', 'our', 'ours', 'us',
+  'they', 'them', 'their', 'theirs', 'he', 'him', 'his', 'she', 'her', 'hers',
+])
+
+function queryTerms(query: string): string[] {
+  return [...new Set(tokens(query))].filter(token => !QUERY_STOPWORDS.has(token))
+}
+
+const CJK_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+function aliasTerms(normalizedQuery: string): string[] {
+  const expanded: string[] = []
+  const padded = ` ${normalizedQuery} `
+  for (const [phrase, words] of Object.entries(DEFAULT_QUERY_ALIASES)) {
+    // CJK has no word boundaries, so those keys stay substring matches; ASCII
+    // keys must match a whole word to keep "call" out of "recall".
+    const matched = CJK_PATTERN.test(phrase)
+      ? normalizedQuery.includes(phrase)
+      : padded.includes(` ${phrase} `)
+    if (matched) expanded.push(...tokens(words))
+  }
+  return expanded
+}
+
+function matchesLabel(normalizedQuery: string, label: string): boolean {
+  if (label === '') return false
+  const padded = ` ${normalizedQuery} `
+  if (padded.includes(` ${label} `)) return true
+  // Appending the suffix to the whole label also pluralises its last word,
+  // so "web page" keeps matching "web pages".
+  return padded.includes(` ${label}s `) || padded.includes(` ${label}es `)
+}
+
 function wildcard(pattern: string): RegExp {
   const escaped = pattern.replace(/[|\\{}()[\]^$+?.]/g, String.raw`\$&`)
   return new RegExp(`^${escaped.replaceAll('*', '.*')}$`, 'i')
@@ -84,6 +123,7 @@ function createGroup(
   description: string,
   aliases: readonly string[],
   tools: readonly CatalogTool[],
+  automatic = false,
 ): ToolGroup {
   return {
     id,
@@ -92,6 +132,7 @@ function createGroup(
     tools,
     estimatedTokens: tools.reduce((total, tool) => total + tool.estimatedTokens, 0),
     searchText: normalize(`${id} ${description} ${aliases.join(' ')} ${tools.map(tool => tool.searchText).join(' ')}`),
+    automatic,
   }
 }
 
@@ -153,9 +194,10 @@ export function buildCatalog(
     bucket.push(tool)
     automatic.set(id, bucket)
   }
-  for (const [id, members] of automatic) {
-    const safeId = groups.has(id) ? `auto:${id}` : id
-    groups.set(safeId, createGroup(safeId, members.length > 1 ? `${id} tool family` : members[0]!.description, [], members))
+  for (const [id, members] of [...automatic.entries()].sort(([left], [right]) => left.localeCompare(right))) {
+    let safeId = id
+    while (groups.has(safeId)) safeId = `auto:${safeId}`
+    groups.set(safeId, createGroup(safeId, members.length > 1 ? `${id} tool family` : members[0]!.description, [], members, true))
   }
 
   const toolToGroup = new Map<string, string>()
@@ -182,13 +224,16 @@ function isExactNameQuery(query: string): boolean {
 }
 
 function hasCatalogNameHit(catalog: ToolCatalog, query: string): boolean {
+  const literal = cleanQuery(query).toLowerCase()
   const normalizedQuery = normalize(query)
   if (normalizedQuery === '') return false
   for (const name of catalog.tools.keys()) {
-    const normalizedName = normalize(name)
-    if (normalizedName === normalizedQuery || normalizedName.includes(normalizedQuery)) return true
+    if (name.toLowerCase() === literal) return true
+    if (normalize(name).includes(normalizedQuery)) return true
   }
   for (const group of catalog.groups.values()) {
+    if (group.id.toLowerCase() === literal) return true
+    if (group.aliases.some(alias => alias.toLowerCase() === literal)) return true
     if (normalize(group.id) === normalizedQuery) return true
     if (group.aliases.some(alias => normalize(alias) === normalizedQuery)) return true
   }
@@ -225,7 +270,13 @@ function scoreGroup(group: ToolGroup, query: string): number {
 
 export function searchCatalog(catalog: ToolCatalog, query: string, limit: number): SearchMatch[] {
   if (skipUnmatchedExactName(catalog, query)) return []
+  const normalizedQuery = normalize(query)
+  const functionWordOnly = queryTerms(query).length === 0 && aliasTerms(normalizedQuery).length === 0
+  const named = (group: ToolGroup): boolean => normalize(group.id) === normalizedQuery
+    || group.aliases.some(alias => normalize(alias) === normalizedQuery)
   return [...catalog.groups.values()]
+    .filter(group => !functionWordOnly || named(group))
+    .filter(group => !group.automatic || !functionWordOnly || allowsNameLookup(query, normalizedQuery))
     .map(group => ({ group, score: scoreGroup(group, query) }))
     .filter(candidate => candidate.score > 0)
     .sort((left, right) => right.score - left.score
@@ -237,7 +288,7 @@ export function searchCatalog(catalog: ToolCatalog, query: string, limit: number
       description: group.description.slice(0, 180),
       score,
       estimatedTokens: group.estimatedTokens,
-      tools: group.tools.map(tool => tool.name),
+      tools: [...group.tools].sort(byName).map(tool => tool.name),
     }))
 }
 
@@ -259,6 +310,83 @@ function termFrequency(documentTokens: readonly string[], term: string): number 
   return documentTokens.reduce((count, token) => count + (token === term ? 1 : 0), 0)
 }
 
+const NAME_HIT_QUERIES: ReadonlySet<string> = new Set(['us', 'it', 'me'])
+const CAMEL_QUERY = /[a-z][A-Z]/
+
+function cleanQuery(query: string): string {
+  return query.trim()
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/[^\p{L}\p{N}]+$/u, '')
+}
+
+function allowsNameLookup(query: string, normalizedQuery: string): boolean {
+  const cleaned = cleanQuery(query)
+  const squashed = cleaned.replace(/[^\p{L}\p{N}\s]+/gu, '_')
+  if (isExactNameQuery(cleaned) || isExactNameQuery(squashed) || CAMEL_QUERY.test(cleaned)) return true
+  // Uppercase abbreviations name tools; their lowercase forms are pronouns.
+  return NAME_HIT_QUERIES.has(normalizedQuery)
+    && cleaned.length > 1
+    && cleaned === cleaned.toUpperCase()
+    && /[A-Z]/.test(cleaned)
+}
+
+function byName(left: CatalogTool, right: CatalogTool): number {
+  return left.estimatedTokens - right.estimatedTokens || left.name.localeCompare(right.name)
+}
+
+function nameHitMatches(
+  catalog: ToolCatalog,
+  query: string,
+  normalizedQuery: string,
+  limit: number,
+): DeferredToolMatch[] {
+  const tools = [...catalog.tools.values()].sort(byName)
+  const literal = cleanQuery(query).toLowerCase()
+  const literalTools = tools.filter(tool => tool.name.toLowerCase() === literal)
+  if (literalTools.length > 0) return literalTools.slice(0, limit).map(tool => toolMatch(catalog, tool, 160))
+  const literalMembers = [...catalog.groups.values()]
+    .filter(group => {
+      if (group.id.toLowerCase() !== literal
+        && !group.aliases.some(alias => alias.toLowerCase() === literal)) return false
+      return !group.automatic || allowsNameLookup(query, normalizedQuery)
+    })
+    .flatMap(group => group.tools)
+    .sort(byName)
+  if (literalMembers.length > 0) return literalMembers.slice(0, limit).map(tool => toolMatch(catalog, tool, 100))
+  const exact = tools.filter(tool => normalize(tool.name) === normalizedQuery)
+  if (exact.length > 0) return exact.slice(0, limit).map(tool => toolMatch(catalog, tool, 160))
+  const members = [...catalog.groups.values()]
+    .filter(group => {
+      if (normalize(group.id) !== normalizedQuery
+        && !group.aliases.some(alias => normalize(alias) === normalizedQuery)) return false
+      return !group.automatic || allowsNameLookup(query, normalizedQuery)
+    })
+    .flatMap(group => group.tools)
+    .sort(byName)
+  if (members.length > 0) return members.slice(0, limit).map(tool => toolMatch(catalog, tool, 100))
+  if (!allowsNameLookup(query, normalizedQuery)) return []
+  const prefix = `${normalizedQuery} `
+  return tools
+    .filter(tool => normalize(tool.name).startsWith(prefix))
+    .slice(0, limit)
+    .map(tool => toolMatch(catalog, tool, 120))
+}
+
+function toolMatch(catalog: ToolCatalog, tool: CatalogTool, score: number): DeferredToolMatch {
+  const group = catalog.toolToGroup.get(tool.name) ?? tool.name
+  return {
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+    group,
+    score: Math.round(score * 100) / 100,
+    estimatedTokens: tool.estimatedTokens,
+    groupTools: [...catalog.groups.get(group)?.tools ?? [tool]]
+      .sort(byName)
+      .map(member => member.name),
+  }
+}
+
 /**
  * Rank individual tools with exact-name bonuses and a compact BM25-style score.
  * Definitions, parameter descriptions, enums, and nested property names all
@@ -266,11 +394,18 @@ function termFrequency(documentTokens: readonly string[], term: string): number 
  */
 export function searchTools(catalog: ToolCatalog, query: string, limit: number): DeferredToolMatch[] {
   const normalizedQuery = normalize(query)
-  const queryTokens = [...new Set(tokens(query))]
-  if (normalizedQuery === '' || queryTokens.length === 0) return []
+  if (normalizedQuery === '') return []
   // An unmatched identifier must not dump unrelated schemas. Shared tokens
   // such as "tool" otherwise fill maxResults and inflate later turns.
   if (skipUnmatchedExactName(catalog, query)) return []
+  const queryTokens = queryTerms(query)
+  const expandedTokens = [...new Set([...queryTokens, ...aliasTerms(normalizedQuery)])]
+  if (expandedTokens.length === 0 || NAME_HIT_QUERIES.has(normalizedQuery)) {
+    // Function words alone match nothing unless they name a registered tool
+    // (how_to) or a family alias. Abbreviations such as "US" skip lexical
+    // ranking so a pronoun in a description cannot claim the query.
+    return nameHitMatches(catalog, query, normalizedQuery, limit)
+  }
 
   const documents = [...catalog.tools.values()].map(tool => ({
     tool,
@@ -291,7 +426,7 @@ export function searchTools(catalog: ToolCatalog, query: string, limit: number):
   const k1 = 1.2
   const b = 0.75
   const documentFrequency = new Map<string, number>()
-  for (const term of queryTokens) {
+  for (const term of expandedTokens) {
     let count = 0
     for (const document of documents) {
       if (document.tokens.includes(term)) count += 1
@@ -309,9 +444,9 @@ export function searchTools(catalog: ToolCatalog, query: string, limit: number):
       const labels = [group?.id ?? '', ...group?.aliases ?? []]
         .map(normalize)
         .filter(label => label !== '')
-      if (labels.some(label => normalizedQuery.includes(label))) score += 40
+      if (labels.some(label => matchesLabel(normalizedQuery, label))) score += 40
 
-      for (const term of queryTokens) {
+      for (const term of expandedTokens) {
         const frequency = termFrequency(documentTokens, term)
         if (frequency === 0) continue
         const inverseFrequency = Math.log(
@@ -337,15 +472,7 @@ export function searchTools(catalog: ToolCatalog, query: string, limit: number):
   const selected = exact !== undefined
     ? [exact]
     : dropLowRelevance(ranked, queryTokens).slice(0, limit)
-  return selected.map(({ tool, score, group }) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters,
-      group,
-      score: Math.round(score * 100) / 100,
-      estimatedTokens: tool.estimatedTokens,
-      groupTools: catalog.groups.get(group)?.tools.map(member => member.name) ?? [tool.name],
-    }))
+  return selected.map(({ tool, score }) => toolMatch(catalog, tool, score))
 }
 
 export function matchingToolNames(catalog: ToolCatalog, patterns: readonly string[]): string[] {

@@ -199,4 +199,434 @@ describe('tool catalog', () => {
     expect(estimateSchemaTokens(candidate, 2)).toBeGreaterThan(estimateSchemaTokens(candidate, 8))
     expect(estimateSchemaTokens(candidate, 4)).toBe(Math.ceil(JSON.stringify(candidate).length / 4))
   })
+
+  it('drops stopword-only queries instead of filling results', () => {
+    const catalog = buildCatalog([schema('docs_about', 'About page for the project')], [], 4)
+
+    expect(searchTools(catalog, 'the a to of and', 2)).toEqual([])
+  })
+
+  it('applies English aliases case-insensitively', () => {
+    const catalog = buildCatalog([
+      schema('calendar_event_create', 'Create a calendar event with attendees'),
+      schema('calendar_events_list', 'List upcoming events on the calendar'),
+    ], [], 4)
+
+    const lower = searchTools(catalog, 'schedule a call', 2).map(match => match.name)
+    const upper = searchTools(catalog, 'Schedule a Call', 2).map(match => match.name)
+
+    expect(upper).toEqual(lower)
+    expect(lower).toContain('calendar_event_create')
+  })
+
+  it('matches ASCII aliases on word boundaries only', () => {
+    const catalog = buildCatalog([
+      schema('calendar_event_create', 'Create a calendar event with attendees'),
+      schema('mail_thread', 'Read the last message in an email thread'),
+    ], [], 4)
+    const names = searchTools(catalog, 'recall the last message', 2).map(match => match.name)
+
+    expect(names).toContain('mail_thread')
+    expect(names).not.toContain('calendar_event_create')
+  })
+
+  it('keeps noun uses of about', () => {
+    const catalog = buildCatalog([schema('docs_about', 'About page for the project')], [], 4)
+
+    expect(searchTools(catalog, 'about', 2)[0]?.name).toBe('docs_about')
+  })
+
+  it('maps Chinese phrases to English tool vocabulary', () => {
+    const catalog = buildCatalog([schema('browser_take_screenshot', 'Take a screenshot of the page')], [], 4)
+
+    expect(searchTools(catalog, '截个屏', 2)[0]?.name).toBe('browser_take_screenshot')
+  })
+
+  it('keeps plural family queries matching a single-word label', () => {
+    const catalog = buildCatalog([
+      schema('browser_open', 'Open a web page'),
+      schema('browser_click', 'Click a page element'),
+    ], [{
+      id: 'browser',
+      description: 'Browser navigation',
+      aliases: ['browser'],
+      include: ['browser_*'],
+    }], 4)
+    const names = searchTools(catalog, 'browsers', 2).map(match => match.name).sort()
+
+    expect(names).toEqual(['browser_click', 'browser_open'])
+  })
+
+  it('counts alias-expanded terms when scoring', () => {
+    const schedule = buildCatalog([
+      schema('schedule_create', 'Create a scheduled job'),
+      schema('calendar_event_create', 'Create a calendar event'),
+      schema('calendar_event_list', 'List calendar events'),
+      schema('unrelated', 'Perform another task'),
+    ], [], 4)
+    const screenshot = buildCatalog([
+      schema('browser_capture', 'Take a screenshot of the page'),
+      schema('image_transform', 'Transform an image'),
+      schema('image_resize', 'Resize an image'),
+    ], [], 4)
+
+    expect(searchTools(schedule, 'schedule', 2)[0]?.name).toBe('schedule_create')
+    expect(searchTools(screenshot, 'screenshot', 2)[0]?.name).toBe('browser_capture')
+  })
+
+  it('does not match single-character CJK aliases inside unrelated words', () => {
+    const catalog = buildCatalog([schema('wait_for_job', 'Wait for a background job')], [], 4)
+
+    expect(searchTools(catalog, '等级', 2)).toEqual([])
+  })
+
+  it('matches multiword plural family labels', () => {
+    const catalog = buildCatalog([
+      schema('browser_open', 'Open the main view'),
+      schema('web_cache_purge', 'Purge web caches'),
+    ], [{
+      id: 'browser',
+      description: 'Browser navigation',
+      aliases: ['web page'],
+      include: ['browser_*'],
+    }], 4)
+
+    expect(searchTools(catalog, 'web pages', 2)[0]?.name).toBe('browser_open')
+  })
+
+  it('keeps exact-name search working for stopword-only names', () => {
+    const catalog = buildCatalog([
+      schema('do_it', 'Run the workflow'),
+      schema('do', 'Perform the action'),
+      schema('other', 'Perform another task'),
+    ], [], 4)
+
+    expect(searchTools(catalog, 'do_it', 2).map(match => match.name)).toEqual(['do_it'])
+    expect(searchTools(catalog, 'do', 2).map(match => match.name)).toEqual(['do'])
+  })
+
+  it('drops interrogative and pronoun-only queries', () => {
+    const catalog = buildCatalog([schema('docs_help', 'What you can do with this tool')], [], 4)
+
+    expect(searchTools(catalog, 'what can you do', 2)).toEqual([])
+    expect(searchTools(catalog, 'how are you', 2)).toEqual([])
+  })
+
+  it('keeps identifier name hits for function-word-only queries', () => {
+    const catalog = buildCatalog([
+      schema('how_to_guide', 'Step-by-step guide'),
+      schema('do_it_now', 'Run the workflow immediately'),
+      schema('unrelated', 'Perform another task'),
+    ], [], 4)
+
+    expect(searchTools(catalog, 'how_to', 2)[0]?.name).toBe('how_to_guide')
+    expect(searchTools(catalog, 'do_it', 2)[0]?.name).toBe('do_it_now')
+  })
+
+  it('keeps abbreviations that look like pronouns', () => {
+    const catalog = buildCatalog([
+      schema('us_map', 'Render a US map'),
+      schema('us_states', 'List US states'),
+      schema('support_contact', 'Contact us for help'),
+    ], [], 4)
+
+    expect(searchTools(catalog, 'US', 4).map(match => match.name).sort())
+      .toEqual(['us_map', 'us_states'])
+  })
+
+  it('does not return tools for single function words', () => {
+    const catalog = buildCatalog([
+      schema('theme_apply', 'Apply a theme'),
+      schema('window_resize', 'Resize the window'),
+      schema('button_click', 'Click a button'),
+      schema('calendar_event_create', 'Create a calendar event'),
+      schema('docs_help', 'Help and examples'),
+    ], [], 4)
+
+    for (const query of ['a', 'do', 'to', 'the', 'i', 'in', 'on', 'at', 'or', 'me', 'he']) {
+      expect(searchTools(catalog, query, 2)).toEqual([])
+    }
+  })
+
+  it('prefers prefix name hits over mid-word substrings', () => {
+    const catalog = buildCatalog([
+      schema('undo_it', 'Undo the last action'),
+      schema('do_it_now', 'Run the workflow immediately'),
+    ], [], 4)
+
+    expect(searchTools(catalog, 'do_it', 2).map(match => match.name)).toEqual(['do_it_now'])
+  })
+
+  it('keeps uppercase abbreviations and camelCase identifiers reachable', () => {
+    const upper = buildCatalog([schema('it_support', 'Provide IT support')], [], 4)
+    const camel = buildCatalog([
+      schema('do_it_now', 'Run the workflow immediately'),
+      schema('how_to_guide', 'Step-by-step guide'),
+    ], [], 4)
+
+    expect(searchTools(upper, 'IT', 2)[0]?.name).toBe('it_support')
+    expect(searchTools(camel, 'doIt', 2)[0]?.name).toBe('do_it_now')
+    expect(searchTools(camel, 'howTo', 2)[0]?.name).toBe('how_to_guide')
+    expect(searchTools(upper, 'IT?', 2)[0]?.name).toBe('it_support')
+    expect(searchTools(camel, 'do_it?', 2)[0]?.name).toBe('do_it_now')
+    expect(searchTools(buildCatalog([schema('a_tool', 'Alpha tool')], [], 4), 'A.', 2)).toEqual([])
+  })
+
+  it('orders name hits independently of registration order', () => {
+    const forward = buildCatalog([
+      schema('do_it_b', 'Run the workflow immediately'),
+      schema('do_it_a', 'Run the workflow immediately'),
+    ], [], 4)
+    const reverse = buildCatalog([
+      schema('do_it_a', 'Run the workflow immediately'),
+      schema('do_it_b', 'Run the workflow immediately'),
+    ], [], 4)
+
+    expect(searchTools(forward, 'do_it', 2).map(match => match.name)).toEqual(['do_it_a', 'do_it_b'])
+    expect(searchTools(reverse, 'do_it', 2).map(match => match.name)).toEqual(['do_it_a', 'do_it_b'])
+  })
+
+  it('treats internal separators as identifier punctuation', () => {
+    const catalog = buildCatalog([
+      schema('do_it_now', 'Run the workflow immediately'),
+      schema('how_to_guide', 'Step-by-step guide'),
+    ], [], 4)
+
+    for (const query of ['do?it', 'do/it', 'do,it', 'do_it?', 'how?to']) {
+      expect(searchTools(catalog, query, 2)[0]?.name).toBe(
+        query.startsWith('how') ? 'how_to_guide' : 'do_it_now',
+      )
+    }
+  })
+
+  it('resolves the uppercase US abbreviation', () => {
+    const us = buildCatalog([
+      schema('us_map', 'Render a US map'),
+      schema('us_states', 'List US states'),
+    ], [], 4)
+
+    expect(searchTools(us, 'US', 4).map(match => match.name).sort())
+      .toEqual(['us_map', 'us_states'])
+    for (const query of ['us', 'Us', 'uS', 'U.S.', 'u_s', 'u-s']) {
+      expect(searchTools(us, query, 4)).toEqual([])
+    }
+  })
+
+  it('resolves the uppercase US abbreviation in family search', () => {
+    const auto = buildCatalog([
+      schema('us_map', 'Render a US map'),
+      schema('us_states', 'List US states'),
+    ], [], 4)
+
+    expect(searchCatalog(auto, 'US', 4).map(match => match.group)).toEqual(['us'])
+    for (const query of ['us', 'Us', 'uS', 'U.S.', 'u_s']) {
+      expect(searchCatalog(auto, query, 4)).toEqual([])
+    }
+  })
+
+  it('does not match US abbreviations to us substrings', () => {
+    const user = buildCatalog([
+      schema('user_profile', 'User profile'),
+      schema('user_settings', 'User settings'),
+    ], [], 4)
+
+    for (const query of ['US', 'us', 'Us', 'uS', 'U.S.']) {
+      expect(searchCatalog(user, query, 4)).toEqual([])
+    }
+  })
+
+  it('does not match base US queries to us substrings', () => {
+    const user = buildCatalog([
+      schema('user_profile', 'User profile'),
+      schema('user_settings', 'User settings'),
+    ], [], 4)
+    const usage = buildCatalog([
+      schema('usage_report', 'Usage report'),
+      schema('usage_reset', 'Reset usage'),
+    ], [], 4)
+
+    for (const query of ['us', 'US', 'Us']) {
+      expect(searchCatalog(user, query, 4)).toEqual([])
+      expect(searchCatalog(usage, query, 4)).toEqual([])
+    }
+  })
+
+  it('finds US tools through content queries in any group', () => {
+    const misc = buildCatalog([
+      schema('us_map', 'Render a US map'),
+      schema('us_states', 'List US states'),
+    ], [{ id: 'misc', description: 'Misc', aliases: [], include: ['us_*'] }], 4)
+
+    expect(searchCatalog(misc, 'US map', 4)[0]?.group).toBe('misc')
+  })
+
+  it('keeps explicit family names for function-word queries', () => {
+    const catalog = buildCatalog([
+      schema('theme_apply', 'Apply a theme'),
+      schema('us_map', 'Render a US map'),
+      schema('us_states', 'List US states'),
+    ], [
+      { id: 'uS', description: 'Theme group', aliases: [], include: ['theme_*'] },
+      { id: 'us', description: 'US group', aliases: [], include: ['us_*'] },
+    ], 4)
+
+    expect(searchCatalog(catalog, 'us', 4).map(match => match.group)).toEqual(['us'])
+    expect(searchCatalog(catalog, 'US', 4).map(match => match.group)).toEqual(['us'])
+  })
+
+  it('resolves literal explicit group names', () => {
+    const make = (id: string) => buildCatalog([
+      schema('theme_apply', 'Apply a theme'),
+      schema('theme_reset', 'Reset the theme'),
+    ], [{ id, description: 'Theme group', aliases: [], include: ['theme_*'] }], 4)
+
+    for (const id of ['uS', 'u_s', 'u-s', 'u.s']) {
+      expect(searchCatalog(make(id), id, 4)[0]?.group).toBe(id)
+    }
+  })
+
+  it('sorts family search tool payloads independently of registration order', () => {
+    const group = { id: 'theme', description: 'Theme tools', aliases: ['theme'], include: ['theme_*'] }
+    const forward = buildCatalog([
+      schema('theme_apply', 'Apply a theme'),
+      schema('theme_reset', 'Reset the theme'),
+    ], [group], 4)
+    const reverse = buildCatalog([
+      schema('theme_reset', 'Reset the theme'),
+      schema('theme_apply', 'Apply a theme'),
+    ], [group], 4)
+
+    expect(searchCatalog(forward, 'theme', 4)[0]?.tools).toEqual(['theme_apply', 'theme_reset'])
+    expect(searchCatalog(reverse, 'theme', 4)[0]?.tools).toEqual(['theme_apply', 'theme_reset'])
+  })
+
+  it('gates automatic families in family search', () => {
+    const families = buildCatalog([
+      schema('it_support', 'Provide IT support'),
+      schema('it_assets', 'List IT assets'),
+    ], [], 4)
+    const explicit = buildCatalog([
+      schema('theme_apply', 'Apply a theme'),
+    ], [{ id: 'it', description: 'Theme group', aliases: [], include: ['theme_*'] }], 4)
+
+    expect(searchCatalog(families, 'it', 4)).toEqual([])
+    expect(searchCatalog(families, 'IT', 4)[0]?.group).toBe('it')
+    expect(searchCatalog(explicit, 'it', 4)[0]?.group).toBe('it')
+  })
+
+  it('assigns colliding automatic ids deterministically', () => {
+    const configs = [
+      { id: 'it', description: 'Theme group', aliases: [], include: ['theme_*'] },
+      { id: 'auto:it', description: 'Alpha group', aliases: [], include: ['alpha_*'] },
+      { id: 'auto:auto:it', description: 'Beta group', aliases: [], include: ['beta_*'] },
+    ]
+    const tools = [
+      schema('theme_apply', 'Apply a theme'),
+      schema('alpha_one', 'Alpha one'),
+      schema('beta_one', 'Beta one'),
+      schema('it_support', 'IT support'),
+      schema('it_assets', 'IT assets'),
+      schema('auto:it_one', 'Auto IT one'),
+      schema('auto:it_two', 'Auto IT two'),
+    ]
+    const forward = buildCatalog(tools, configs, 4)
+    const reverse = buildCatalog([...tools].reverse(), configs, 4)
+    const summary = (catalog: ReturnType<typeof buildCatalog>) => [...catalog.groups.values()]
+      .filter(group => group.automatic)
+      .map(group => [group.id, group.tools.map(tool => tool.name).sort()] as const)
+      .sort((left, right) => left[0].localeCompare(right[0]))
+
+    expect(summary(forward)).toEqual(summary(reverse))
+  })
+
+  it('matches literal compact names by their own spelling', () => {
+    const both = buildCatalog([
+      schema('us', 'Abbreviation tool'),
+      schema('u_s', 'Literal tool'),
+    ], [], 4)
+    const hyphen = buildCatalog([schema('u-s', 'Hyphen tool')], [], 4)
+    const camel = buildCatalog([schema('uS', 'Camel tool')], [], 4)
+
+    expect(searchTools(both, 'u_s', 2)[0]?.name).toBe('u_s')
+    expect(searchTools(hyphen, 'u-s', 2)[0]?.name).toBe('u-s')
+    expect(searchTools(camel, 'uS', 2)[0]?.name).toBe('uS')
+  })
+
+  it('keeps explicit auto-prefixed groups', () => {
+    const catalog = buildCatalog([
+      schema('theme_apply', 'Apply a theme'),
+      schema('alpha_one', 'Alpha one'),
+      schema('alpha_two', 'Alpha two'),
+      schema('it_support', 'IT support'),
+      schema('it_assets', 'IT assets'),
+    ], [
+      { id: 'it', description: 'Theme group', aliases: [], include: ['theme_*'] },
+      { id: 'auto:it', description: 'Alpha group', aliases: [], include: ['alpha_*'] },
+    ], 4)
+
+    expect([...catalog.groups.keys()]).toContain('auto:it')
+    expect([...catalog.groups.keys()]).toContain('auto:auto:it')
+    expect(catalog.toolToGroup.get('alpha_one')).toBe('auto:it')
+    expect(catalog.groups.get('auto:it')?.tools.map(tool => tool.name).sort())
+      .toEqual(['alpha_one', 'alpha_two'])
+  })
+
+  it('gates automatic family names by case', () => {
+    const families = buildCatalog([
+      schema('it_support', 'Provide IT support'),
+      schema('it_assets', 'List IT assets'),
+    ], [], 4)
+
+    expect(searchTools(families, 'IT', 4).map(match => match.name).sort())
+      .toEqual(['it_assets', 'it_support'])
+    expect(searchTools(families, 'it', 4)).toEqual([])
+    expect(searchTools(families, 'It', 4)).toEqual([])
+  })
+
+  it('does not treat uppercase function words as abbreviations', () => {
+    const catalog = buildCatalog([
+      schema('do_it_now', 'Run the workflow immediately'),
+      schema('the_thesaurus', 'Browse synonyms'),
+      schema('to_do_list', 'Show the list'),
+      schema('in_progress_report', 'Report progress'),
+    ], [], 4)
+
+    for (const query of ['DO', 'THE', 'TO', 'IN']) {
+      expect(searchTools(catalog, query, 2)).toEqual([])
+    }
+  })
+
+  it('orders group tool payloads independently of registration order', () => {
+    const group = {
+      id: 'theme',
+      description: 'Theme tools',
+      aliases: ['theme'],
+      include: ['theme_*'],
+    }
+    const forward = buildCatalog([
+      schema('theme_apply', 'Apply a theme'),
+      schema('theme_reset', 'Reset the theme'),
+    ], [group], 4)
+    const reverse = buildCatalog([
+      schema('theme_reset', 'Reset the theme'),
+      schema('theme_apply', 'Apply a theme'),
+    ], [group], 4)
+
+    expect(searchTools(forward, 'theme_apply', 2)[0]?.groupTools)
+      .toEqual(['theme_apply', 'theme_reset'])
+    expect(searchTools(reverse, 'theme_apply', 2)[0]?.groupTools)
+      .toEqual(['theme_apply', 'theme_reset'])
+  })
+
+  it('does not match a pronoun inside a description', () => {
+    const mixed = buildCatalog([
+      schema('us_map', 'Render a US map'),
+      schema('support_contact', 'Contact us for help'),
+    ], [], 4)
+    const support = buildCatalog([schema('support_contact', 'Contact us for help')], [], 4)
+
+    expect(searchTools(mixed, 'US', 4).map(match => match.name)).toEqual(['us_map'])
+    expect(searchTools(mixed, 'us', 4)).toEqual([])
+    expect(searchTools(support, 'US', 2)).toEqual([])
+  })
 })
