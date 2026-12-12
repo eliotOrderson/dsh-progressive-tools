@@ -4,17 +4,13 @@
  * report the same surface.
  */
 
-import type { ResolvedConfig } from './types.js'
-import { matchesToolName } from './catalog.js'
+import type { ResolvedConfig } from '../types/index.js'
+import { matchesToolName, samePatterns } from './patterns.js'
 import { CODING_PROFILE_PATTERNS, DEFAULT_ALWAYS_VISIBLE } from './defaults.js'
 
 /** The only schema field the surface rules read. */
 export interface SurfaceSchema {
   readonly name: string
-}
-
-export function samePatterns(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((pattern, index) => pattern === right[index])
 }
 
 function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: ResolvedConfig): Set<string> {

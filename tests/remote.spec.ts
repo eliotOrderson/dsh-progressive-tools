@@ -6,7 +6,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ProgressiveTools from '../src/index.js'
 import { resolveConfig } from '../src/index.js'
-import { catalogSnapshot, ProgressiveToolsCatalog } from '../src/remote.js'
+import { catalogSnapshot, ProgressiveToolsCatalog } from '../src/host/remote.js'
 
 function schema(name: string, description = `${name} fixture`) {
   return { name, description, parameters: {} }

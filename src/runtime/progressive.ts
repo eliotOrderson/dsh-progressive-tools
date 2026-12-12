@@ -1,4 +1,4 @@
-import { searchCatalog } from './catalog.js'
+import { searchCatalog } from '../catalog/index.js'
 import type {
   ActiveGroupState,
   ResolvedConfig,
@@ -6,7 +6,7 @@ import type {
   SearchResultValue,
   StateSnapshot,
   ToolCatalog,
-} from './types.js'
+} from '../types/index.js'
 
 export interface ProgressiveState {
   catalog: ToolCatalog

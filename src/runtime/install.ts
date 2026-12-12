@@ -1,0 +1,105 @@
+/**
+ * Composition root: resolves the config, creates the runtime object every other
+ * module receives, and wires the remote, tool registrations, and events.
+ *
+ * All mutable bookkeeping is a field of this object. The only module-level
+ * mutable state in the plugin is the lazily resolved SDK renderer cache in
+ * `prompt.ts` and the per-agent result stores in `result-budget.ts`.
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import { samePatterns } from '../config/patterns.js'
+import { liveValue, nonEmpty, resolveConfig, surfacePatterns } from '../config/resolve.js'
+import type { Config } from '../config/schema.js'
+import { provideCatalogRemote } from '../host/remote.js'
+import type { ResolvedConfig } from '../types/index.js'
+import { applySkillBinding, discoverGroups } from './agent-state.js'
+import type { AgentState } from './agent-state.js'
+import { ancestorTool, globalTool } from './dispatch.js'
+import { registerEvents } from './events.js'
+import { registerTools } from './registration.js'
+import { ownScopedNames } from './restriction.js'
+
+export interface Runtime {
+  readonly ctx: Context
+  /** Mutable: refreshPatterns replaces it when the volatile list changes. */
+  config: ResolvedConfig
+  /** Raw user config; the volatile `alwaysVisible` value is read from it. */
+  readonly input: Config
+  readonly states: WeakMap<Agent, AgentState>
+  readonly liveStates: Set<AgentState>
+  readonly skillBindings: ReadonlyMap<string, readonly string[]>
+  readonly authorizedProxyParents: Set<ToolExecutionToken>
+  readonly pendingCumulative: Map<string, { names: readonly string[]; omittedDefinitionTokens: number }>
+  readonly dispatchContent: Map<ToolExecutionToken, ContentBlock[]>
+  readonly pipeline: ToolExecutionPipeline
+  restrictionMutationDepth: number
+  readonly readPatterns: () => readonly string[]
+  readonly refreshPatterns: () => void
+  readonly currentConfig: () => ResolvedConfig
+  readonly discoverGroups: (state: AgentState, groups: readonly string[]) => void
+  readonly applySkillBinding: (state: AgentState, argumentsValue: unknown, turn: number) => void
+}
+
+export function install(ctx: Context, input: Config): void {
+  const config = resolveConfig(input)
+  const runtime: Runtime = {
+    ctx,
+    config,
+    input,
+    states: new WeakMap(),
+    liveStates: new Set(),
+    skillBindings: new Map(config.skillBindings.map(binding => [binding.skill, binding.groups] as const)),
+    authorizedProxyParents: new Set(),
+    pendingCumulative: new Map(),
+    dispatchContent: new Map(),
+    // Dispatch runs a deferred tool through the same ordered policy pipeline a
+    // direct call uses. The registry fallback keeps catalog tools resolvable even
+    // when the stable surface restricts them away from the model's view.
+    pipeline: new ToolExecutionPipeline(ctx, {
+      get: (name, scope, toolSet) =>
+        ctx.tools.executable(name, scope, toolSet) ?? ancestorTool(runtime, name, scope) ?? globalTool(runtime, name),
+    }),
+    restrictionMutationDepth: 0,
+    readPatterns,
+    refreshPatterns,
+    currentConfig,
+    discoverGroups: (state, groups) => discoverGroups(state, groups),
+    applySkillBinding: (state, argumentsValue, turn) => applySkillBinding(runtime, state, argumentsValue, turn),
+  }
+
+  // `alwaysVisible` is volatile: the config editor commits a new value into the
+  // running fiber instead of restarting the plugin. Resolve it on read so the
+  // next step, the management page, and autoload all see the same surface.
+  function readPatterns(): readonly string[] {
+    const raw = runtime.input === undefined
+      ? undefined
+      : liveValue(Reflect.get(runtime.input as object, 'alwaysVisible'))
+    const explicit = Array.isArray(raw) ? raw as readonly string[] : undefined
+    return surfacePatterns(explicit, runtime.config.profile)
+      .map((pattern, index) => nonEmpty(pattern, `alwaysVisible[${index}]`))
+  }
+
+  function refreshPatterns(): void {
+    const next = runtime.readPatterns()
+    if (samePatterns(next, runtime.config.alwaysVisible)) return
+    runtime.config = { ...runtime.config, alwaysVisible: next }
+  }
+
+  function currentConfig(): ResolvedConfig {
+    // A page read must not mutate the config a live assembly is using: report a
+    // detached view, and let the next step's prepare apply the change.
+    const next = runtime.readPatterns()
+    return samePatterns(next, runtime.config.alwaysVisible)
+      ? runtime.config
+      : { ...runtime.config, alwaysVisible: next }
+  }
+
+  provideCatalogRemote(ctx, runtime.currentConfig, agent => ownScopedNames(runtime, agent))
+  registerTools(runtime)
+  registerEvents(runtime)
+}

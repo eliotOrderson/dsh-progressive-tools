@@ -188,3 +188,39 @@ patterns; the write goes through `ctx.configEditor.edit()`, the same path every
 plugin page uses. `alwaysVisible` is volatile, so a saved list is committed into
 the running fiber, and `apply` re-reads it on each request without restarting
 the plugin.
+
+## Module layout
+
+Sources are grouped by domain. `src/index.ts` is only the plugin entry point:
+the public exports, `name`/`inject`, and `apply(ctx, input)`, which forwards to
+`install(ctx, input)`.
+
+| Folder | Responsibility |
+| --- | --- |
+| `config/` | Config schema and resolution, defaults, wildcard patterns, stable-surface rules |
+| `types/` | Shared interfaces: catalog, config, and protocol values |
+| `catalog/` | Tokenization, catalog construction, family and tool search |
+| `protocol/` | Host event and result parsing, projections, protocol constants and schemas |
+| `runtime/` | Per-agent state, restriction, dispatch, result shaping, prompt, registrations, events, install |
+| `render/` | Model-facing text: one-lining, truncation, and search-result rendering |
+| `host/` | Remote surface for the browser management page |
+| `eval/` | Local cost and size accounting, offline experiment summaries |
+| `ui/` | `client.js` fragments; the root artifact is generated |
+
+Imports flow one way:
+
+```text
+types <- config <- catalog <- {protocol, render, host} <- runtime <- index
+eval depends only on types, catalog, and its own modules.
+```
+
+`runtime/install.ts` builds the `Runtime` object that every runtime module
+receives, so the closures that used to live inside `apply` are fields instead of
+module-level state. The two remaining module-level stores are documented where
+they live: the lazily resolved SDK renderer cache in `runtime/prompt.ts` and the
+per-agent result stores in `runtime/result-budget.ts`.
+
+`client.js` at the repository root is generated from `src/ui/*.js` by
+`scripts/build-client.mjs`. Edit the fragments and run `pnpm run build:client`;
+`pnpm run check` includes `check:client`, which fails when the artifact is
+stale.

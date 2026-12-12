@@ -32,16 +32,19 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "build:client": "node scripts/build-client.mjs",
+    "clean": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\"",
+    "check:client": "node scripts/build-client.mjs --check",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint src tests",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "baseline": "vitest run tests/baseline-cli.spec.ts",
     "cache-report": "node scripts/cache-report.mjs",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && pnpm run publint",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && pnpm run check:client && pnpm run publint",
     "publint": "publint",
-    "prepare": "pnpm run build",
-    "prepack": "pnpm run check"
+    "prepare": "pnpm run build && pnpm run build:client",
+    "prepack": "pnpm run clean && pnpm run check"
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0"

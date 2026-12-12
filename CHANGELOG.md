@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Refactor: sources are grouped by domain (`config`, `types`, `catalog`,
+  `protocol`, `runtime`, `render`, `host`, `eval`) and `index.ts` is only the
+  entry point. Behavior, public exports, and the packaged paths are unchanged.
+  The root `client.js` is now generated from `src/ui/` fragments by
+  `scripts/build-client.mjs`; `pnpm run check` fails when it is stale.
+
 ## [0.9.1] - 2026-12-12
 
 ### Changed

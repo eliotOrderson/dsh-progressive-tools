@@ -11,8 +11,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { scopeChainOf } from '@deepseek-ai/dsh-scope'
-import type { ResolvedConfig } from './types.js'
-import { autoloadsSurface, stableSurfaceNames } from './surface.js'
+import type { ResolvedConfig } from '../types/index.js'
+import { autoloadsSurface, stableSurfaceNames } from '../config/surface.js'
 
 export const CATALOG_REMOTE_NAMESPACE = 'progressiveTools'
 

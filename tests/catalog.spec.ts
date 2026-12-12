@@ -5,9 +5,9 @@ import {
   matchingToolNames,
   searchCatalog,
   searchTools,
-} from '../src/catalog.js'
-import { DEFAULT_GROUPS } from '../src/defaults.js'
-import type { ToolSchemaView } from '../src/types.js'
+} from '../src/catalog/index.js'
+import { DEFAULT_GROUPS } from '../src/config/defaults.js'
+import type { ToolSchemaView } from '../src/types/index.js'
 
 function schema(name: string, description: string): ToolSchemaView {
   return {

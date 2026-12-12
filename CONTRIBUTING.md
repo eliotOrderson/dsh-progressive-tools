@@ -9,9 +9,13 @@ agents must also follow [AGENTS.md](./AGENTS.md).
 
 ```sh
 pnpm install
-pnpm run check          # typecheck, lint, tests, build, publint
+pnpm run check          # typecheck, lint, tests, build, client check, publint
 pnpm peers check
 ```
+
+`client.js` is generated from the fragments in `src/ui/`. Edit those files and
+run `pnpm run build:client`; `pnpm run check` runs `check:client`, which fails
+when the committed artifact is stale.
 
 Run `pnpm run check` before finishing. For changes that can affect the request
 prefix, also measure a real session with `pnpm run cache-report <session-id>`

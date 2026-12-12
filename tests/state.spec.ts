@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildCatalog } from '../src/catalog.js'
+import { buildCatalog } from '../src/catalog/index.js'
 import { resolveConfig } from '../src/index.js'
 import {
   activateGroups,
@@ -9,8 +9,8 @@ import {
   restoreSnapshot,
   snapshotState,
   touchTool,
-} from '../src/state.js'
-import type { ToolSchemaView } from '../src/types.js'
+} from '../src/runtime/progressive.js'
+import type { ToolSchemaView } from '../src/types/index.js'
 
 function schema(name: string, description: string): ToolSchemaView {
   return { name, description, parameters: { type: 'object', properties: {} } }

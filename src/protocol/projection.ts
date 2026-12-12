@@ -1,4 +1,4 @@
-import type { DeferredToolMatch, ToolCatalog } from './types.js'
+import type { DeferredToolMatch } from '../types/index.js'
 
 export const SEARCH_PROTOCOL_V3 = 'dsh-progressive-tools/v3' as const
 export const DISPATCH_PROTOCOL_V2 = 'dsh-progressive-tools/dispatch-v2' as const
@@ -238,15 +238,4 @@ function familiesFor(
     families.push({ id: match.group, tools: memberViews(match, input) })
   }
   return families
-}
-
-export function capabilitySummary(catalog: ToolCatalog, maxCharacters: number): string {
-  const lines = [...catalog.groups.values()]
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .map(group => `${group.id}: ${group.description}`)
-  const text = lines.length === 0
-    ? 'Deferred capability classes: none registered.'
-    : `Deferred capability classes (members are not listed; search to load a definition):\n${lines.join('\n')}`
-  if (text.length <= maxCharacters) return text
-  return `${text.slice(0, Math.max(0, maxCharacters - 1))}…`
 }

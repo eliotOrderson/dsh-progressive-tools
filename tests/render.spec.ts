@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { renderSearchText } from '../src/format.js'
+import { renderSearchText } from '../src/render/search-text.js'
 
 const agentTeams = {
   protocol: 'dsh-progressive-tools/v3',

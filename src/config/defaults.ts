@@ -1,4 +1,4 @@
-import type { SkillBindingConfig, ToolGroupConfig } from './types.js'
+import type { SkillBindingConfig, ToolGroupConfig } from '../types/index.js'
 
 export const DEFAULT_MODE = 'stable-proxy' as const
 export const DEFAULT_TOOL_NAME = 'tool_search'

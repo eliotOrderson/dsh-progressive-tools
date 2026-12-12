@@ -1,227 +1,21 @@
-import { DEFAULT_QUERY_ALIASES } from './defaults.js'
+import {
+  allowsNameLookup,
+  aliasTerms,
+  cleanQuery,
+  isExactNameQuery,
+  matchesLabel,
+  NAME_HIT_QUERIES,
+  normalize,
+  queryTerms,
+  tokens,
+} from './tokenize.js'
 import type {
   CatalogTool,
   DeferredToolMatch,
   SearchMatch,
   ToolCatalog,
   ToolGroup,
-  ToolGroupConfig,
-  ToolSchemaView,
-} from './types.js'
-
-const WORD_PATTERN = /[\p{L}\p{N}]+/gu
-
-function normalize(value: string): string {
-  return value
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replaceAll('_', ' ')
-    .replaceAll('-', ' ')
-    .toLocaleLowerCase('en-US')
-    .match(WORD_PATTERN)
-    ?.join(' ') ?? ''
-}
-
-const CJK_RUN_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu
-
-/**
- * CJK text has no space-delimited word boundaries, so whole-phrase tokens
- * would never overlap between queries and definitions. Character bigrams give
- * both sides comparable terms without a segmentation dictionary.
- */
-function tokens(value: string): string[] {
-  const normalized = normalize(value)
-  if (normalized === '') return []
-  const result: string[] = []
-  for (const token of normalized.split(' ')) {
-    result.push(token)
-    for (const run of token.match(CJK_RUN_PATTERN) ?? []) {
-      for (let index = 0; index + 1 < run.length; index += 1) {
-        const bigram = run.slice(index, index + 2)
-        if (bigram !== token) result.push(bigram)
-      }
-    }
-  }
-  return result
-}
-
-const QUERY_STOPWORDS: ReadonlySet<string> = new Set([
-  'a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'with', 'and', 'or', 'is', 'are',
-  'do', 'does', 'my', 'me', 'i', 'it', 'this', 'that', 'at', 'by', 'from', 'into',
-  'onto', 'as', 'be', 'can', 'should', 'need', 'want', 'please', 'some',
-  'how', 'what', 'which', 'where', 'when', 'why', 'who', 'whom', 'whose',
-  'you', 'your', 'yours', 'we', 'our', 'ours', 'us',
-  'they', 'them', 'their', 'theirs', 'he', 'him', 'his', 'she', 'her', 'hers',
-])
-
-function queryTerms(query: string): string[] {
-  return [...new Set(tokens(query))].filter(token => !QUERY_STOPWORDS.has(token))
-}
-
-const CJK_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
-
-function aliasTerms(normalizedQuery: string): string[] {
-  const expanded: string[] = []
-  const padded = ` ${normalizedQuery} `
-  for (const [phrase, words] of Object.entries(DEFAULT_QUERY_ALIASES)) {
-    // CJK has no word boundaries, so those keys stay substring matches; ASCII
-    // keys must match a whole word to keep "call" out of "recall".
-    const matched = CJK_PATTERN.test(phrase)
-      ? normalizedQuery.includes(phrase)
-      : padded.includes(` ${phrase} `)
-    if (matched) expanded.push(...tokens(words))
-  }
-  return expanded
-}
-
-function matchesLabel(normalizedQuery: string, label: string): boolean {
-  if (label === '') return false
-  const padded = ` ${normalizedQuery} `
-  if (padded.includes(` ${label} `)) return true
-  // Appending the suffix to the whole label also pluralises its last word,
-  // so "web page" keeps matching "web pages".
-  return padded.includes(` ${label}s `) || padded.includes(` ${label}es `)
-}
-
-function wildcard(pattern: string): RegExp {
-  const escaped = pattern.replace(/[|\\{}()[\]^$+?.]/g, String.raw`\$&`)
-  return new RegExp(`^${escaped.replaceAll('*', '.*')}$`, 'i')
-}
-
-export function matchesToolName(name: string, patterns: readonly string[]): boolean {
-  return patterns.some(pattern => wildcard(pattern).test(name))
-}
-
-function parameterKeys(value: unknown): string[] {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return []
-  const record = value as Record<string, unknown>
-  const own = Object.keys(record)
-  return [...own, ...Object.values(record).flatMap(parameterKeys)]
-}
-
-function schemaSearchText(value: unknown): string {
-  if (value === null || typeof value !== 'object') return typeof value === 'string' ? value : ''
-  if (Array.isArray(value)) return value.map(schemaSearchText).join(' ')
-  return Object.entries(value as Record<string, unknown>)
-    .flatMap(([key, child]) => [key, schemaSearchText(child)])
-    .join(' ')
-}
-
-export function estimateSchemaTokens(schema: ToolSchemaView, charactersPerToken: number): number {
-  return Math.max(1, Math.ceil(JSON.stringify(schema).length / charactersPerToken))
-}
-
-function createCatalogTool(schema: ToolSchemaView, charactersPerToken: number): CatalogTool {
-  return {
-    ...schema,
-    estimatedTokens: estimateSchemaTokens(schema, charactersPerToken),
-    searchText: normalize(`${schema.name} ${schema.description} ${parameterKeys(schema.parameters).join(' ')} ${schemaSearchText(schema.parameters)}`),
-  }
-}
-
-function createGroup(
-  id: string,
-  description: string,
-  aliases: readonly string[],
-  tools: readonly CatalogTool[],
-  automatic = false,
-): ToolGroup {
-  return {
-    id,
-    description,
-    aliases,
-    tools,
-    estimatedTokens: tools.reduce((total, tool) => total + tool.estimatedTokens, 0),
-    searchText: normalize(`${id} ${description} ${aliases.join(' ')} ${tools.map(tool => tool.searchText).join(' ')}`),
-    automatic,
-  }
-}
-
-/**
- * Prefixes shared by unrelated tools across plugins. Merging on them would
- * bundle strangers (get_goal with get_image_generation_task), so these tools
- * stay single-tool groups instead.
- */
-const GENERIC_AUTO_PREFIXES: ReadonlySet<string> = new Set([
-  'get', 'set', 'list', 'create', 'delete', 'update', 'add', 'remove',
-  'cancel', 'run', 'start', 'stop', 'send', 'read', 'write', 'new', 'check',
-])
-
-function automaticGroupId(name: string, prefixCounts: ReadonlyMap<string, number>): string {
-  const prefix = name.includes('_') ? name.slice(0, name.indexOf('_')) : name
-  if (GENERIC_AUTO_PREFIXES.has(prefix)) return name
-  return (prefixCounts.get(prefix) ?? 0) >= 2 ? prefix : name
-}
-
-export function buildCatalog(
-  schemas: readonly ToolSchemaView[],
-  configuredGroups: readonly ToolGroupConfig[],
-  charactersPerToken: number,
-  excludedNames: ReadonlySet<string> = new Set(),
-): ToolCatalog {
-  const tools = new Map<string, CatalogTool>()
-  for (const schema of schemas) {
-    if (!excludedNames.has(schema.name)) tools.set(schema.name, createCatalogTool(schema, charactersPerToken))
-  }
-
-  const assigned = new Set<string>()
-  const groups = new Map<string, ToolGroup>()
-  for (const config of configuredGroups) {
-    const members = [...tools.values()].filter(tool =>
-      !assigned.has(tool.name)
-      && matchesToolName(tool.name, config.include)
-      && !matchesToolName(tool.name, config.exclude ?? []),
-    )
-    if (members.length === 0) continue
-    for (const tool of members) assigned.add(tool.name)
-    groups.set(config.id, createGroup(
-      config.id,
-      config.description ?? `${config.id} tools`,
-      config.aliases ?? [],
-      members,
-    ))
-  }
-
-  const unassigned = [...tools.values()].filter(tool => !assigned.has(tool.name))
-  const prefixCounts = new Map<string, number>()
-  for (const tool of unassigned) {
-    const prefix = tool.name.includes('_') ? tool.name.slice(0, tool.name.indexOf('_')) : tool.name
-    prefixCounts.set(prefix, (prefixCounts.get(prefix) ?? 0) + 1)
-  }
-  const automatic = new Map<string, CatalogTool[]>()
-  for (const tool of unassigned) {
-    const id = automaticGroupId(tool.name, prefixCounts)
-    const bucket = automatic.get(id) ?? []
-    bucket.push(tool)
-    automatic.set(id, bucket)
-  }
-  for (const [id, members] of [...automatic.entries()].sort(([left], [right]) => left.localeCompare(right))) {
-    let safeId = id
-    while (groups.has(safeId)) safeId = `auto:${safeId}`
-    groups.set(safeId, createGroup(safeId, members.length > 1 ? `${id} tool family` : members[0]!.description, [], members, true))
-  }
-
-  const toolToGroup = new Map<string, string>()
-  for (const group of groups.values()) {
-    for (const tool of group.tools) toolToGroup.set(tool.name, group.id)
-  }
-  return {
-    tools,
-    groups,
-    toolToGroup,
-    totalEstimatedTokens: [...tools.values()].reduce((total, tool) => total + tool.estimatedTokens, 0),
-  }
-}
-
-/**
- * Queries that look like `family_member` or `plugin.tool` are treated as
- * exact-name lookups. Capability phrases keep spaces and stay in lexical
- * ranking.
- */
-const IDENTIFIER_QUERY = /^[A-Za-z][A-Za-z0-9]*(?:[_.-][A-Za-z0-9]+)+$/
-
-function isExactNameQuery(query: string): boolean {
-  return IDENTIFIER_QUERY.test(query.trim())
-}
+} from '../types/index.js'
 
 function hasCatalogNameHit(catalog: ToolCatalog, query: string): boolean {
   const literal = cleanQuery(query).toLowerCase()
@@ -308,26 +102,6 @@ function dropLowRelevance(
 
 function termFrequency(documentTokens: readonly string[], term: string): number {
   return documentTokens.reduce((count, token) => count + (token === term ? 1 : 0), 0)
-}
-
-const NAME_HIT_QUERIES: ReadonlySet<string> = new Set(['us', 'it', 'me'])
-const CAMEL_QUERY = /[a-z][A-Z]/
-
-function cleanQuery(query: string): string {
-  return query.trim()
-    .replace(/^[^\p{L}\p{N}]+/u, '')
-    .replace(/[^\p{L}\p{N}]+$/u, '')
-}
-
-function allowsNameLookup(query: string, normalizedQuery: string): boolean {
-  const cleaned = cleanQuery(query)
-  const squashed = cleaned.replace(/[^\p{L}\p{N}\s]+/gu, '_')
-  if (isExactNameQuery(cleaned) || isExactNameQuery(squashed) || CAMEL_QUERY.test(cleaned)) return true
-  // Uppercase abbreviations name tools; their lowercase forms are pronouns.
-  return NAME_HIT_QUERIES.has(normalizedQuery)
-    && cleaned.length > 1
-    && cleaned === cleaned.toUpperCase()
-    && /[A-Z]/.test(cleaned)
 }
 
 function byName(left: CatalogTool, right: CatalogTool): number {
@@ -473,8 +247,4 @@ export function searchTools(catalog: ToolCatalog, query: string, limit: number):
     ? [exact]
     : dropLowRelevance(ranked, queryTokens).slice(0, limit)
   return selected.map(({ tool, score }) => toolMatch(catalog, tool, score))
-}
-
-export function matchingToolNames(catalog: ToolCatalog, patterns: readonly string[]): string[] {
-  return [...catalog.tools.keys()].filter(name => matchesToolName(name, patterns))
 }
