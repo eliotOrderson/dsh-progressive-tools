@@ -1,5 +1,13 @@
 # Upgrade guide
 
+## Upgrade to 0.9.1
+
+Search results no longer carry the `@name@fingerprint` marker, and repeat
+detection reads presentation metadata. Sessions created before 0.9.1 have no
+recorded definition ids, so the first search after the upgrade re-sends each
+definition once; later searches compact as before. The host baseline stays
+`0.2.2-rc.5`.
+
 ## Upgrade to 0.9.0
 
 ### Package and entry rename

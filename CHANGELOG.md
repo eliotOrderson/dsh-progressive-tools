@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-12
+
+### Changed
+
+- Repeat detection reads the salted definition id from the earlier search's
+  presentation metadata instead of an `@name@fingerprint` marker in the
+  model-facing text. The rendered result stays clean, and a tool description or
+  output cannot fake a repeat.
+
+- The family legend now reads `* = schema in this result; ! = already in
+  history; ~ = Skill contract; unmarked = dispatchable, definition not in this
+  result — search the exact name`.
+
+- `tool_dispatch` and the discovery prompt name every dispatchable source: an
+  exact match, a family member, a Skill binding, or a status listing that grants
+  dispatch. The whole-family sentence appears only in `familyDiscovery: family`
+  mode.
+
+### Fixed
+
+- A compacted-away or pruned search result no longer keeps its definition
+  hidden behind "signature already in history"; nested `run_code` searches never
+  count as model-visible.
+
+- The discovery prompt no longer tells the model to refuse names that are not on
+  the visible surface, which contradicted its own discovery rule.
+
+- A failed exact-name search reports that the name is not in the catalog instead
+  of advising a more specific capability query.
+
 ## [0.9.0] - 2026-12-12
 
 ### Changed
