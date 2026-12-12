@@ -9,14 +9,11 @@ pnpm peers check
 ```
 
 `check` runs type checking, lint, tests, build, and package validation, and must
-pass before merge or release. The current snapshot has 113 tests across eleven
-files against host `0.2.2-rc.5`: 107 pass and 6 are skipped. Counts are a
-snapshot, not a coverage guarantee. The skipped cases are the PTC transport
-suite (its `ctx.ptcRuntime` fixture no longer matches the executor package
-seam), the `ToolsService.executionMode` scheduling assertion (that method now
-lives on the executor pipeline), and a `run_code` budget case that needs a
-mounted PTC executor. `pnpm run baseline` is a character measurement, not a
-paid task run.
+pass before merge or release. The skipped cases are the PTC transport suite
+(its `ctx.ptcRuntime` fixture no longer matches the executor package seam), the
+`ToolsService.executionMode` scheduling assertion (that method now lives on the
+executor pipeline), and a `run_code` budget case that needs a mounted PTC
+executor. `pnpm run baseline` is a character measurement, not a paid task run.
 
 | Suite | What it verifies |
 | --- | --- |
@@ -31,11 +28,11 @@ paid task run.
 | `render.spec.ts` | Compact rendering: signatures, enums, nested and constrained schemas, repeat markers, budget notices, sentence cuts, truncation |
 | `remote.spec.ts` | Management-page catalog snapshot, multi-scope union, live config provider, `setVisible` write through the editor and missing-editor rejection |
 | `client-page.spec.ts` | Management-page registration, grouping, switch rewriting, save failure/recovery, autoload lock |
+| `docs.spec.ts` | Relative markdown links resolve, regression rows name live tests, changelog version matches `package.json` |
 
 ## Regression scenarios
 
-Each symptom below appeared in a real session before it was fixed. Keep the test
-names stable: they are the regression gate, not illustrative examples.
+Each symptom below appeared in a real session before it was fixed.
 
 | Symptom | Test | Invariant it protects |
 | --- | --- | --- |

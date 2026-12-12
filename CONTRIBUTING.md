@@ -6,7 +6,6 @@ agents must also follow [AGENTS.md](./AGENTS.md).
 ## Development setup
 
 - Node.js `^22.19.0` or `>=24.0.0`, pnpm 11.
-- The exact host core versions in `package.json` (`0.2.2-rc.5` for this release).
 
 ```sh
 pnpm install
@@ -34,6 +33,9 @@ and compare steps with and without a `request/header` change.
 - When public behavior changes, update `README.md`, `README.zh-CN.md`,
   `docs/configuration.md`, `docs/architecture.md`, and `CHANGELOG.md` in the
   same change. Keep both README languages in sync.
+- Comments and docs explain intent and constraints, not restatements of code.
+- Do not add runtime dependencies without discussion; the plugin depends only on
+  the DSH peer packages and the schemastery validator.
 - Use Conventional Commit subjects and keep commits focused. Do not add
   attribution footers.
 
@@ -59,7 +61,9 @@ test uses a fixture instead of a real interpreter. See
    the tarball (compiled entries, declarations, `cordis.patch.yml`, license,
    docs), and record a SHA-256 checksum. Create a GitHub Release targeting the
    verified tag with the archive, checksum, required host version, behavior
-   changes, upgrade steps, and known limits.
+   changes, upgrade steps, and known limits. Attach the archive under the stable
+   asset name `dsh-progressive-tools.tgz` too: both READMEs link
+   `releases/latest/download/dsh-progressive-tools.tgz`.
 6. Publish to npm only as a separate, verified step; a GitHub release does not
    imply registry availability.
 

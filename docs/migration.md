@@ -15,8 +15,9 @@ second fails at boot.
    `dsh plugin --profile web remove @everclear077/dsh-progressive-tools`.
 3. Install the new one: `dsh plugin --profile web add
    https://github.com/eliotOrderson/dsh-progressive-tools/releases/latest/download/dsh-progressive-tools.tgz`
-   for a release tarball, `link:<checkout>` for a source checkout, or the
-   published `npm:@mr.robot/dsh-progressive-tools@<version>`. The CLI reconciles
+   for a release tarball, `link:<checkout>` for a source checkout, or
+   `npm:@mr.robot/dsh-progressive-tools@<version>` once it is published. The CLI
+   reconciles
    `dsh.profile.bundles` after the pnpm run, so confirm the new name is listed
    and the old one is gone.
 4. In `cordis.patch.yml`, rename `- id: progressive-tools` to
