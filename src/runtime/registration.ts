@@ -26,11 +26,11 @@ function registerStableTools(runtime: Runtime): void {
   const config = runtime.config
   ctx.tools.register(defineTool({
     name: config.toolName,
-    description: `Search deferred tools by task-oriented capability when the visible tools cannot do the work. Do not search merely to confirm a guessed name.`,
+    description: `Inspect the deferred catalog before answering or acting when a request is unclear, uses an unfamiliar term, or names a system, service, device, host, account, repository, database, app, or other resource that no visible tool covers; when unsure whether a capability exists, search for it first. Use the request's own nouns, then dispatch the exact match with ${config.dispatchToolName}. Do not search merely to confirm a guessed name.`,
     parameters: {
       query: {
         type: 'string',
-        description: 'Task-oriented capability query. Include the object, action, or service involved.',
+        description: "Task-oriented query built from the request's own nouns (any language). Include the object, action, or service involved. If nothing matches, retry once with a short English equivalent.",
       },
       action: {
         type: 'string',

@@ -50,6 +50,17 @@ hidden-tool slot (`tool:<name>` or `tool:<name>:...`).
 
 ## Discovery
 
+The discovery prompt and the `tool_search` description make one action
+mandatory before an uncertain answer: when a request is unclear, uses an
+unfamiliar term, or names a system, service, device, host, account, repository,
+database, app, or other resource that no visible tool covers, the model
+inspects the deferred catalog with the request's own nouns instead of guessing,
+claiming the capability is missing, or asking the user to enable a tool. A
+first query that matches nothing is retried once with a short English
+equivalent; `status` remains the browse path. This is a prompt-level trigger,
+not a guarantee: the catalog still hides member names, so a request whose nouns
+match no family description depends on the model actually searching.
+
 The catalog keeps detached model-facing definitions in process memory. Search
 operates on individual tools: name, description, nested parameter keys,
 constants, enums, and family metadata. Ranking combines exact-name and

@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The discovery prompt and the `tool_search` description now make a catalog
+  check the first action for an unclear or possibly unsupported request: search
+  with the request's own nouns before guessing, before claiming the capability
+  is missing, and before asking the user to enable a tool. A first query that
+  matches nothing is retried once with an English equivalent.
+
 - Refactor: sources are grouped by domain (`config`, `types`, `catalog`,
   `protocol`, `runtime`, `render`, `host`, `eval`) and `index.ts` is only the
   entry point. Behavior, public exports, and the packaged paths are unchanged.

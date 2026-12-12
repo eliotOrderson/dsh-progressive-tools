@@ -135,16 +135,21 @@ describe('progressive tools plugin', () => {
     expect(first.tools.map(schema => schema.name)).not.toContain('browser_open')
   })
 
-  it('tells the model to search capabilities instead of confirming guessed names', async () => {
+  it('tells the model to inspect the catalog before guessing or claiming a missing capability', async () => {
     const { agent, ctx } = await setup()
     const assembled = await assemble(ctx, agent)
     const text = assembled.sections.find(section => section.name === 'dsh-progressive-tools:discovery')?.text ?? ''
+    expect(text).toContain('Inspect the deferred catalog before answering')
+    expect(text).toContain('If you are unsure whether a capability exists, search for it before answering')
+    expect(text).toContain('Search before guessing, before answering that you lack the capability, and before asking the user to install or enable a tool')
     expect(text).toContain('needed capability class')
     expect(text).toContain('One search also exposes the whole family')
     expect(text).toContain('do not search a name you invented just to confirm it exists')
     expect(text).not.toContain('should be refused without searching')
-    expect(assembled.tools.find(schema => schema.name === 'tool_search')?.description)
-      .toContain('Do not search merely to confirm a guessed name')
+    const description = assembled.tools.find(schema => schema.name === 'tool_search')?.description ?? ''
+    expect(description).toContain('Inspect the deferred catalog before answering')
+    expect(description).toContain('when unsure whether a capability exists, search for it first')
+    expect(description).toContain('Do not search merely to confirm a guessed name')
   })
 
   it('omits the family hint when family discovery is matched', async () => {
