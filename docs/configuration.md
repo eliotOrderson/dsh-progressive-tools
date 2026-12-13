@@ -192,7 +192,10 @@ character measurement, not a paid run.
 ## Manage tools from the plugin page
 
 The page lists the composition's tools in **enabled** (directly on the surface)
-and **not enabled** (deferred). The list unions the global registry with every
+and **not enabled** (deferred). Not-enabled tools are grouped by function for
+DSH's own tools and by plugin for tools that plugins inject; both sections and
+every pending subgroup collapse independently, and subgroups start collapsed.
+The list unions the global registry with every
 scope in each live agent's chain. Tools registered in an agent's own scope
 cannot be restricted away, so the page marks them fixed and disables their
 switch. `tool_search` and `tool_dispatch` stay fixed; `tool_result_read` is

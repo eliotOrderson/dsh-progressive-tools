@@ -7,6 +7,8 @@ function ConfigurationPage(props) {
   const [status, setStatus] = useState('idle')
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
+  const [expanded, setExpanded] = useState({ enabled: true, pending: true })
+  const [expandedGroups, setExpandedGroups] = useState({})
   const alive = useRef(true)
   const touched = useRef(false)
 
@@ -54,6 +56,29 @@ function ConfigurationPage(props) {
     Number(right.fixed) - Number(left.fixed) || left.name.localeCompare(right.name)
   const active = catalog === null ? [] : catalog.tools.filter(tool => visible.has(tool.name)).sort(byFixedThenName)
   const pending = catalog === null ? [] : catalog.tools.filter(tool => !visible.has(tool.name)).sort(byFixedThenName)
+  const pendingGroups = catalog === null ? { builtin: [], plugins: [] } : classifyTools(pending)
+
+  function toggleSection(section) {
+    setExpanded(current => ({ ...current, [section]: !current[section] }))
+  }
+
+  function toggleGroup(group) {
+    setExpandedGroups(current => ({ ...current, [group]: !current[group] }))
+  }
+
+  function groupProps(key, id, title, group) {
+    return {
+      id,
+      title,
+      count: group.tools.length,
+      expanded: expandedGroups[key] === true,
+      toggleLabel: expandedGroups[key] === true
+        ? t('collapseSection', { section: title })
+        : t('expandSection', { section: title }),
+      onToggle: () => toggleGroup(key),
+      rows: renderRows(group.tools),
+    }
+  }
 
   async function toggle(tool, next) {
     if (busy || catalog === null || patterns === null) return
@@ -98,6 +123,37 @@ function ConfigurationPage(props) {
     })))
   }
 
+  const enabledBody = active.length === 0
+    ? h('p', { className: CLASSES.help }, t('emptyEnabled'))
+    : renderRows(active)
+  const enabledTitle = t('enabled', { count: String(active.length) })
+  const pendingTitle = t('pending', { count: String(pending.length) })
+  const pendingBody = pending.length === 0
+    ? h('p', { className: CLASSES.help }, t('emptyPending'))
+    : h(React.Fragment, null,
+      pendingGroups.builtin.length === 0 ? null : h(React.Fragment, null,
+        h('h5', { className: CLASSES.sourceTitle }, t('builtinTools')),
+        pendingGroups.builtin.map((group) => {
+          const title = t(group.labelKey)
+          const key = `builtin:${group.id}`
+          return h(ToolGroup, {
+            key,
+            ...groupProps(key, `dpt-group-${group.id}`, title, group),
+          })
+        })),
+      pendingGroups.plugins.length === 0 ? null : h(React.Fragment, null,
+        h('h5', { className: CLASSES.sourceTitle }, t('pluginTools')),
+        pendingGroups.plugins.map((group) => {
+          const title = group.labelKey !== null
+            ? t(group.labelKey)
+            : group.label === null ? t('groupOther') : group.label
+          const key = `plugin:${group.id}`
+          return h(ToolGroup, {
+            key,
+            ...groupProps(key, `dpt-group-plugin-${group.id}`, title, group),
+          })
+        })))
+
   return h('section', { className: CLASSES.root },
     h('header', { className: CLASSES.header },
       h('h3', { className: CLASSES.title }, t('title')),
@@ -128,15 +184,21 @@ function ConfigurationPage(props) {
         },
       }, t('retry'))),
     catalog === null ? null : h(React.Fragment, null,
-      h('section', { className: CLASSES.section },
-        h('h4', { className: CLASSES.sectionTitle }, t('enabled', { count: String(active.length) })),
-        active.length === 0
-          ? h('p', { className: CLASSES.help }, t('emptyEnabled'))
-          : renderRows(active)),
-      h('section', { className: CLASSES.section },
-        h('h4', { className: CLASSES.sectionTitle }, t('pending', { count: String(pending.length) })),
-        pending.length === 0
-          ? h('p', { className: CLASSES.help }, t('emptyPending'))
-          : renderRows(pending))),
+      h(ToolSection, {
+        id: 'dpt-enabled-tools',
+        title: enabledTitle,
+        expanded: expanded.enabled,
+        toggleLabel: expanded.enabled ? t('collapseSection', { section: enabledTitle }) : t('expandSection', { section: enabledTitle }),
+        onToggle: () => toggleSection('enabled'),
+        body: enabledBody,
+      }),
+      h(ToolSection, {
+        id: 'dpt-pending-tools',
+        title: pendingTitle,
+        expanded: expanded.pending,
+        toggleLabel: expanded.pending ? t('collapseSection', { section: pendingTitle }) : t('expandSection', { section: pendingTitle }),
+        onToggle: () => toggleSection('pending'),
+        body: pendingBody,
+      })),
     catalog !== null ? h('p', { className: CLASSES.footnote }, t('total', { count: String(catalog.tools.length) })) : null)
 }

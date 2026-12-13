@@ -1,3 +1,36 @@
+function ToolSection({ id, title, expanded, toggleLabel, onToggle, body }) {
+  return h('section', { className: CLASSES.section },
+    h('h4', { className: CLASSES.sectionHeading },
+      h('button', {
+        'type': 'button',
+        'className': CLASSES.sectionToggle,
+        'aria-expanded': expanded,
+        ...expanded ? { 'aria-controls': id } : {},
+        'aria-label': toggleLabel,
+        'onClick': onToggle,
+      },
+        h('span', { className: CLASSES.caret, 'aria-hidden': true }),
+        h('span', { className: CLASSES.sectionTitle }, title))),
+    expanded ? h('div', { id, className: CLASSES.sectionBody }, body) : null)
+}
+
+function ToolGroup({ id, title, count, expanded, toggleLabel, onToggle, rows }) {
+  return h('section', { className: CLASSES.group },
+    h('h6', { className: CLASSES.groupTitle },
+      h('button', {
+        'type': 'button',
+        'className': CLASSES.groupToggle,
+        'aria-expanded': expanded,
+        ...expanded ? { 'aria-controls': id } : {},
+        'aria-label': toggleLabel,
+        'onClick': onToggle,
+      },
+        h('span', { className: CLASSES.groupCaret, 'aria-hidden': true }),
+        h('span', { className: CLASSES.groupLabel }, title),
+        h('span', { className: CLASSES.groupCount }, ` (${String(count)})`))),
+    expanded ? h('div', { id, className: CLASSES.groupBody }, rows) : null)
+}
+
 function ToolSwitch({ checked, disabled, label, hint, onChange }) {
   return h('button', {
     'type': 'button',

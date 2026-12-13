@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The management page groups not-enabled tools by function for DSH's own
+  tools and by plugin for tools that plugins inject. Both the enabled and
+  not-enabled sections expand and collapse independently, and every pending
+  subgroup starts collapsed and toggles on its own.
+
+### Fixed
+
+- The built-in function groups recognize the shipped DSH tools that are
+  deferred by default (`cua`, `lsp`, the `cordis_*` verbs, and the
+  job/terminal/session families), and known plugin families include the
+  modsearch tools (`read_page`, `x_search`).
+
 ## [0.10.0] - 2026-12-13
 
 ### Changed

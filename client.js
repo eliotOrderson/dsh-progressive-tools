@@ -16,6 +16,28 @@ window.__ModuleLoader__.load({
       description: '打开开关即默认直接出现在工具面；关闭后交给按需目录，由模型用 tool_search 发现、经 tool_dispatch 调用。保存会写入 profile 配置并立即生效，无需重启插件。',
       enabled: '已启用（{count}）',
       pending: '未启用（{count}）',
+      builtinTools: 'DSH 内置',
+      pluginTools: '插件',
+      groupFiles: '文件与目录',
+      groupTerminal: '命令与终端',
+      groupWeb: '网页与网络',
+      groupTasks: '任务与目标',
+      groupAgents: '协作与子代理',
+      groupSessions: '会话与历史',
+      groupWorkflow: '工作流与自动化',
+      groupUi: '交互与展示',
+      groupTools: '工具与技能',
+      groupOther: '其他插件',
+      pluginIde: 'IDE 桥接',
+      pluginTaskBoard: '任务看板',
+      pluginWebSearchExtend: '网页搜索扩展',
+      pluginSsh: 'SSH',
+      pluginGitGraph: 'Git 图谱',
+      pluginAgentLoom: 'Agent Loom',
+      pluginModsearch: '网页与 X 搜索',
+      pluginMcp: 'MCP',
+      expandSection: '展开{section}',
+      collapseSection: '收起{section}',
       loading: '正在读取工具列表…',
       unavailable: '无法读取工具列表：{reason}',
       retry: '重试',
@@ -38,6 +60,28 @@ window.__ModuleLoader__.load({
       description: 'A tool that is on stays on the default surface. Turning it off hands it to the on-demand catalog, where the model finds it with tool_search and calls it through tool_dispatch. Saving writes the profile configuration and applies it without restarting the plugin.',
       enabled: 'Enabled ({count})',
       pending: 'Not enabled ({count})',
+      builtinTools: 'DSH built-in',
+      pluginTools: 'Plugins',
+      groupFiles: 'Files & directories',
+      groupTerminal: 'Shell & terminal',
+      groupWeb: 'Web',
+      groupTasks: 'Tasks & goals',
+      groupAgents: 'Agents & collaboration',
+      groupSessions: 'Sessions & history',
+      groupWorkflow: 'Workflow & automation',
+      groupUi: 'Interaction & display',
+      groupTools: 'Tools & skills',
+      groupOther: 'Other plugins',
+      pluginIde: 'IDE Bridge',
+      pluginTaskBoard: 'Task Board',
+      pluginWebSearchExtend: 'Web Search Extend',
+      pluginSsh: 'SSH',
+      pluginGitGraph: 'Git Graph',
+      pluginAgentLoom: 'Agent Loom',
+      pluginModsearch: 'Web & X Search',
+      pluginMcp: 'MCP',
+      expandSection: 'Expand {section}',
+      collapseSection: 'Collapse {section}',
       loading: 'Reading the tool list…',
       unavailable: 'The tool list is unavailable: {reason}',
       retry: 'Retry',
@@ -63,7 +107,19 @@ window.__ModuleLoader__.load({
       error: 'dpt-error',
       help: 'dpt-help',
       section: 'dpt-section',
+      sectionHeading: 'dpt-section-heading',
+      sectionToggle: 'dpt-section-toggle',
       sectionTitle: 'dpt-section-title',
+      sectionBody: 'dpt-section-body',
+      caret: 'dpt-caret',
+      sourceTitle: 'dpt-source-title',
+      group: 'dpt-group',
+      groupTitle: 'dpt-group-title',
+      groupToggle: 'dpt-group-toggle',
+      groupCaret: 'dpt-group-caret',
+      groupBody: 'dpt-group-body',
+      groupLabel: 'dpt-group-label',
+      groupCount: 'dpt-group-count',
       list: 'dpt-list',
       row: 'dpt-row',
       rowText: 'dpt-row-text',
@@ -84,7 +140,25 @@ window.__ModuleLoader__.load({
     .dpt-error{margin:0;color:var(--dsw-alias-state-error-primary,#d63e3e)}
     .dpt-saved{margin:0;color:var(--dsw-alias-state-success-primary,#2a8f5b);font-size:12px;line-height:18px}
     .dpt-section{display:grid;gap:8px}
+    .dpt-section-heading{margin:0}
+    .dpt-section-toggle{display:flex;align-items:center;gap:6px;width:100%;padding:0;border:0;background:0 0;color:inherit;font:inherit;font-size:12px;font-weight:600;line-height:18px;text-align:left;cursor:pointer}
+    .dpt-section-toggle:hover{color:var(--dsw-alias-label-primary,inherit)}
+    .dpt-section-toggle:hover .dpt-section-title{color:var(--dsw-alias-label-primary,inherit)}
+    .dpt-section-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:2px;border-radius:4px}
     .dpt-section-title{margin:0;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,inherit)}
+    .dpt-caret{flex:0 0 auto;width:0;height:0;border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transform:rotate(90deg);transition:transform .12s ease}
+    .dpt-section-toggle[aria-expanded=false] .dpt-caret{transform:rotate(0)}
+    .dpt-section-body{display:grid;gap:8px}
+    .dpt-source-title{margin:2px 0 0;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--dsw-alias-label-caption,inherit)}
+    .dpt-group{display:grid;gap:6px}
+    .dpt-group-title{display:flex;align-items:center;gap:6px;margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-secondary,inherit)}
+    .dpt-group-toggle{display:flex;align-items:center;gap:6px;width:100%;padding:0;border:0;background:0 0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+    .dpt-group-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:2px;border-radius:4px}
+    .dpt-group-caret{flex:0 0 auto;width:0;height:0;border-left:4px solid currentColor;border-top:3px solid transparent;border-bottom:3px solid transparent;transform:rotate(90deg);transition:transform .12s ease}
+    .dpt-group-toggle[aria-expanded=false] .dpt-group-caret{transform:rotate(0)}
+    .dpt-group-body{display:grid;gap:6px}
+    .dpt-group-label{overflow-wrap:anywhere}
+    .dpt-group-count{flex:0 0 auto;min-width:16px;text-align:right;color:var(--dsw-alias-label-caption,inherit);font-weight:400}
     .dpt-list{display:grid;gap:0;margin:0;padding:0;list-style:none;border:.5px solid var(--dsw-alias-border-l4,rgba(127,127,127,.25));border-radius:16px;overflow:hidden}
     .dpt-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:.5px solid var(--dsw-alias-border-l4,rgba(127,127,127,.25))}
     .dpt-row:first-child{border-top:0}
@@ -189,6 +263,262 @@ window.__ModuleLoader__.load({
       return () => tag.remove()
     }
 
+    /**
+     * Group the pending tool list for the management page.
+     *
+     * The catalog reports only a name and a description, so classification is
+     * name-based: DSH's own tools map to a function, known plugin families map to
+     * a display label, and an unknown plugin keeps its name prefix as its family.
+     * Exact DSH names win over the plugin rules because a plugin may shadow a
+     * built-in tool with a shared prefix (for example `web_search` under `web_`).
+     */
+
+    const BUILTIN_EXACT = {
+      read: 'files',
+      write: 'files',
+      edit: 'files',
+      apply_patch: 'files',
+      glob: 'files',
+      grep: 'files',
+      read_image: 'files',
+      working_directory: 'files',
+      create_worktree: 'files',
+      str_replace_editor: 'files',
+      load_workspace_dependencies: 'files',
+      bash: 'terminal',
+      pwsh: 'terminal',
+      web_search: 'web',
+      web_fetch: 'web',
+      job_output: 'terminal',
+      terminal_send: 'terminal',
+      terminal_signal: 'terminal',
+      user_terminal_list: 'terminal',
+      user_terminal_read: 'terminal',
+      todo_write: 'tasks',
+      create_goal: 'tasks',
+      get_goal: 'tasks',
+      update_goal: 'tasks',
+      exit_plan_mode: 'tasks',
+      subagent: 'agents',
+      subagent_fork: 'agents',
+      list_subagent_models: 'agents',
+      send_message: 'agents',
+      wait_agent: 'agents',
+      list_agents: 'agents',
+      interrupt_agent: 'agents',
+      team_task_create: 'agents',
+      team_task_get: 'agents',
+      team_task_list: 'agents',
+      team_task_update: 'agents',
+      workflow: 'workflow',
+      ralph: 'workflow',
+      ask_user_question: 'ui',
+      present: 'ui',
+      propose_action: 'ui',
+      office_convert: 'ui',
+      office_recalculate: 'ui',
+      office_render: 'ui',
+      cua: 'ui',
+      tool_search: 'tools',
+      tool_dispatch: 'tools',
+      tool_result_read: 'tools',
+      plugin_manager: 'tools',
+      plugin_market: 'tools',
+      skill: 'tools',
+      cordis_inspect_list: 'tools',
+      cordis_inspect_query: 'tools',
+      cordis_inspect_self: 'tools',
+      cordis_define: 'tools',
+      cordis_run: 'tools',
+      cordis_stop: 'tools',
+      cordis_undefine: 'tools',
+      lsp: 'tools',
+      schedule_create: 'workflow',
+      schedule_list: 'workflow',
+      schedule_view: 'workflow',
+      schedule_edit: 'workflow',
+      session_trace: 'sessions',
+      session_event_trace: 'sessions',
+      list_mcp_resources: 'tools',
+      list_mcp_resource_templates: 'tools',
+      read_mcp_resource: 'tools',
+    }
+
+    const BUILTIN_PREFIXES = [
+      ['job_', 'terminal'],
+      ['terminal_', 'terminal'],
+      ['schedule_', 'workflow'],
+      ['workflow_', 'workflow'],
+      ['office_', 'ui'],
+      ['team_task_', 'agents'],
+      ['subagent', 'agents'],
+      ['todo_', 'tasks'],
+      ['plugin_', 'tools'],
+      ['cordis_', 'tools'],
+      ['session_', 'sessions'],
+    ]
+
+    const BUILTIN_ORDER = ['files', 'terminal', 'web', 'tasks', 'agents', 'sessions', 'workflow', 'ui', 'tools']
+
+    const BUILTIN_LABELS = {
+      files: 'groupFiles',
+      terminal: 'groupTerminal',
+      web: 'groupWeb',
+      tasks: 'groupTasks',
+      agents: 'groupAgents',
+      sessions: 'groupSessions',
+      workflow: 'groupWorkflow',
+      ui: 'groupUi',
+      tools: 'groupTools',
+    }
+
+    const PLUGIN_RULES = [
+      { id: 'ide', prefixes: ['ide_'] },
+      { id: 'task-board', prefixes: ['task_board_'] },
+      { id: 'web-search-extend', prefixes: ['web_'] },
+      { id: 'ssh', prefixes: ['ssh_'] },
+      { id: 'git-graph', prefixes: ['git_'] },
+      { id: 'agent-loom', prefixes: ['loom_'] },
+      { id: 'modsearch', prefixes: ['read_page', 'x_search'] },
+      { id: 'mcp', prefixes: ['mcp_', 'mcp__'] },
+    ]
+
+    const PLUGIN_LABELS = {
+      ide: 'IDE Bridge',
+      'task-board': 'Task Board',
+      'web-search-extend': 'Web Search Extend',
+      ssh: 'SSH',
+      'git-graph': 'Git Graph',
+      'agent-loom': 'Agent Loom',
+      modsearch: 'Web & X Search',
+      mcp: 'MCP',
+    }
+
+    const PLUGIN_LABEL_KEYS = {
+      ide: 'pluginIde',
+      'task-board': 'pluginTaskBoard',
+      'web-search-extend': 'pluginWebSearchExtend',
+      ssh: 'pluginSsh',
+      'git-graph': 'pluginGitGraph',
+      'agent-loom': 'pluginAgentLoom',
+      modsearch: 'pluginModsearch',
+      mcp: 'pluginMcp',
+    }
+
+    const GENERIC_PREFIXES = new Set([
+      'get', 'set', 'list', 'create', 'delete', 'update', 'add', 'remove',
+      'cancel', 'run', 'start', 'stop', 'send', 'read', 'write', 'new', 'check',
+    ])
+
+    function hasOwn(object, key) {
+      return Object.prototype.hasOwnProperty.call(object, key)
+    }
+
+    function builtinGroupOf(name) {
+      if (hasOwn(BUILTIN_EXACT, name)) return BUILTIN_EXACT[name]
+      for (const [prefix, group] of BUILTIN_PREFIXES) {
+        if (name.startsWith(prefix)) return group
+      }
+      return null
+    }
+
+    function pluginFamily(name) {
+      const parts = name.split('_').filter(part => part !== '')
+      if (parts.length < 2) return ''
+      if (GENERIC_PREFIXES.has(parts[0])) return `${parts[0]}_${parts[1]}`
+      return parts[0]
+    }
+
+    function prettify(prefix) {
+      return prefix
+        .split('_')
+        .filter(part => part !== '')
+        .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ')
+    }
+
+    function pluginGroupOf(name) {
+      for (const rule of PLUGIN_RULES) {
+        if (rule.prefixes.some(prefix => name.startsWith(prefix))) {
+          return { id: rule.id, label: PLUGIN_LABELS[rule.id] ?? prettify(rule.id), labelKey: PLUGIN_LABEL_KEYS[rule.id] ?? null }
+        }
+      }
+      const family = pluginFamily(name)
+      if (family === '') return { id: 'other', label: null, labelKey: null }
+      return {
+        id: family,
+        label: PLUGIN_LABELS[family] ?? prettify(family),
+        labelKey: PLUGIN_LABEL_KEYS[family] ?? null,
+      }
+    }
+
+    function push(map, id, label, labelKey, tool) {
+      const group = map.get(id) ?? { id, label, labelKey, tools: [] }
+      group.tools.push(tool)
+      map.set(id, group)
+    }
+
+    /**
+     * Split pending tools into the two visible families.
+     * @param tools - pending entries in display order.
+     * @returns Built-in function groups in a fixed order and plugin groups sorted by label.
+     */
+    function classifyTools(tools) {
+      const builtin = new Map()
+      const plugins = new Map()
+      for (const tool of tools) {
+        const builtinGroup = builtinGroupOf(tool.name)
+        if (builtinGroup !== null) {
+          push(builtin, builtinGroup, null, null, tool)
+          continue
+        }
+        const plugin = pluginGroupOf(tool.name)
+        push(plugins, plugin.id, plugin.label, plugin.labelKey, tool)
+      }
+      const builtinGroups = BUILTIN_ORDER
+        .filter(id => builtin.has(id))
+        .map(id => ({ id, labelKey: BUILTIN_LABELS[id], tools: builtin.get(id).tools }))
+      const pluginGroups = [...plugins.values()].sort((left, right) => {
+        if (left.label === null) return 1
+        if (right.label === null) return -1
+        return left.label.localeCompare(right.label)
+      })
+      return { builtin: builtinGroups, plugins: pluginGroups }
+    }
+
+    function ToolSection({ id, title, expanded, toggleLabel, onToggle, body }) {
+      return h('section', { className: CLASSES.section },
+        h('h4', { className: CLASSES.sectionHeading },
+          h('button', {
+            'type': 'button',
+            'className': CLASSES.sectionToggle,
+            'aria-expanded': expanded,
+            ...expanded ? { 'aria-controls': id } : {},
+            'aria-label': toggleLabel,
+            'onClick': onToggle,
+          },
+            h('span', { className: CLASSES.caret, 'aria-hidden': true }),
+            h('span', { className: CLASSES.sectionTitle }, title))),
+        expanded ? h('div', { id, className: CLASSES.sectionBody }, body) : null)
+    }
+
+    function ToolGroup({ id, title, count, expanded, toggleLabel, onToggle, rows }) {
+      return h('section', { className: CLASSES.group },
+        h('h6', { className: CLASSES.groupTitle },
+          h('button', {
+            'type': 'button',
+            'className': CLASSES.groupToggle,
+            'aria-expanded': expanded,
+            ...expanded ? { 'aria-controls': id } : {},
+            'aria-label': toggleLabel,
+            'onClick': onToggle,
+          },
+            h('span', { className: CLASSES.groupCaret, 'aria-hidden': true }),
+            h('span', { className: CLASSES.groupLabel }, title),
+            h('span', { className: CLASSES.groupCount }, ` (${String(count)})`))),
+        expanded ? h('div', { id, className: CLASSES.groupBody }, rows) : null)
+    }
+
     function ToolSwitch({ checked, disabled, label, hint, onChange }) {
       return h('button', {
         'type': 'button',
@@ -267,6 +597,8 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = useState('idle')
       const [loading, setLoading] = useState(true)
       const [attempt, setAttempt] = useState(0)
+      const [expanded, setExpanded] = useState({ enabled: true, pending: true })
+      const [expandedGroups, setExpandedGroups] = useState({})
       const alive = useRef(true)
       const touched = useRef(false)
 
@@ -314,6 +646,29 @@ window.__ModuleLoader__.load({
         Number(right.fixed) - Number(left.fixed) || left.name.localeCompare(right.name)
       const active = catalog === null ? [] : catalog.tools.filter(tool => visible.has(tool.name)).sort(byFixedThenName)
       const pending = catalog === null ? [] : catalog.tools.filter(tool => !visible.has(tool.name)).sort(byFixedThenName)
+      const pendingGroups = catalog === null ? { builtin: [], plugins: [] } : classifyTools(pending)
+
+      function toggleSection(section) {
+        setExpanded(current => ({ ...current, [section]: !current[section] }))
+      }
+
+      function toggleGroup(group) {
+        setExpandedGroups(current => ({ ...current, [group]: !current[group] }))
+      }
+
+      function groupProps(key, id, title, group) {
+        return {
+          id,
+          title,
+          count: group.tools.length,
+          expanded: expandedGroups[key] === true,
+          toggleLabel: expandedGroups[key] === true
+            ? t('collapseSection', { section: title })
+            : t('expandSection', { section: title }),
+          onToggle: () => toggleGroup(key),
+          rows: renderRows(group.tools),
+        }
+      }
 
       async function toggle(tool, next) {
         if (busy || catalog === null || patterns === null) return
@@ -358,6 +713,37 @@ window.__ModuleLoader__.load({
         })))
       }
 
+      const enabledBody = active.length === 0
+        ? h('p', { className: CLASSES.help }, t('emptyEnabled'))
+        : renderRows(active)
+      const enabledTitle = t('enabled', { count: String(active.length) })
+      const pendingTitle = t('pending', { count: String(pending.length) })
+      const pendingBody = pending.length === 0
+        ? h('p', { className: CLASSES.help }, t('emptyPending'))
+        : h(React.Fragment, null,
+          pendingGroups.builtin.length === 0 ? null : h(React.Fragment, null,
+            h('h5', { className: CLASSES.sourceTitle }, t('builtinTools')),
+            pendingGroups.builtin.map((group) => {
+              const title = t(group.labelKey)
+              const key = `builtin:${group.id}`
+              return h(ToolGroup, {
+                key,
+                ...groupProps(key, `dpt-group-${group.id}`, title, group),
+              })
+            })),
+          pendingGroups.plugins.length === 0 ? null : h(React.Fragment, null,
+            h('h5', { className: CLASSES.sourceTitle }, t('pluginTools')),
+            pendingGroups.plugins.map((group) => {
+              const title = group.labelKey !== null
+                ? t(group.labelKey)
+                : group.label === null ? t('groupOther') : group.label
+              const key = `plugin:${group.id}`
+              return h(ToolGroup, {
+                key,
+                ...groupProps(key, `dpt-group-plugin-${group.id}`, title, group),
+              })
+            })))
+
       return h('section', { className: CLASSES.root },
         h('header', { className: CLASSES.header },
           h('h3', { className: CLASSES.title }, t('title')),
@@ -388,16 +774,22 @@ window.__ModuleLoader__.load({
             },
           }, t('retry'))),
         catalog === null ? null : h(React.Fragment, null,
-          h('section', { className: CLASSES.section },
-            h('h4', { className: CLASSES.sectionTitle }, t('enabled', { count: String(active.length) })),
-            active.length === 0
-              ? h('p', { className: CLASSES.help }, t('emptyEnabled'))
-              : renderRows(active)),
-          h('section', { className: CLASSES.section },
-            h('h4', { className: CLASSES.sectionTitle }, t('pending', { count: String(pending.length) })),
-            pending.length === 0
-              ? h('p', { className: CLASSES.help }, t('emptyPending'))
-              : renderRows(pending))),
+          h(ToolSection, {
+            id: 'dpt-enabled-tools',
+            title: enabledTitle,
+            expanded: expanded.enabled,
+            toggleLabel: expanded.enabled ? t('collapseSection', { section: enabledTitle }) : t('expandSection', { section: enabledTitle }),
+            onToggle: () => toggleSection('enabled'),
+            body: enabledBody,
+          }),
+          h(ToolSection, {
+            id: 'dpt-pending-tools',
+            title: pendingTitle,
+            expanded: expanded.pending,
+            toggleLabel: expanded.pending ? t('collapseSection', { section: pendingTitle }) : t('expandSection', { section: pendingTitle }),
+            onToggle: () => toggleSection('pending'),
+            body: pendingBody,
+          })),
         catalog !== null ? h('p', { className: CLASSES.footnote }, t('total', { count: String(catalog.tools.length) })) : null)
     }
 

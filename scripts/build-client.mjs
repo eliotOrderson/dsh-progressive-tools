@@ -22,6 +22,7 @@ const FRAGMENTS = [
   'i18n.js',
   'styles.js',
   'helpers.js',
+  'classify.js',
   'components.js',
   'page-hooks.js',
   'page.js',

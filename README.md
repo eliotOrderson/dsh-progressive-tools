@@ -212,7 +212,10 @@ in `dynamic` mode), and any config edit changes prompt bytes once. See
 Open **Plugins**, then this plugin's entry. The page lists every tool of the
 current composition, including tools an agent preset mounts per agent, under
 **Enabled** and **Not enabled**; each switch saves `alwaysVisible` through the
-profile's configuration editor. Tools mounted in an agent's own scope cannot be
+profile's configuration editor. Not-enabled tools are grouped by function for
+DSH's own tools and by plugin for tools that plugins inject; both sections and
+every pending subgroup collapse independently, and subgroups start collapsed.
+Tools mounted in an agent's own scope cannot be
 restricted away, so the page marks them fixed. Turning a tool off moves it into the on-demand
 catalog, where `tool_search` still finds it and `tool_dispatch` still calls it.
 

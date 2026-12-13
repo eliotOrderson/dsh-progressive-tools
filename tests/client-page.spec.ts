@@ -123,7 +123,7 @@ const catalog = {
   autoload: false,
 }
 
-function setupPage(overrides: Partial<typeof catalog> = {}, saveError?: string, commitOnError = false) {
+function setupPage(overrides: Partial<typeof catalog> = {}, saveError?: string, commitOnError = false, locale: 'en' | 'zh' = 'en') {
   const served = { ...catalog, ...overrides }
   const localeDictionaries: Record<string, Record<string, string>> = {}
   const writes: string[][] = []
@@ -135,7 +135,7 @@ function setupPage(overrides: Partial<typeof catalog> = {}, saveError?: string, 
         Object.assign(localeDictionaries, dictionaries)
         return () => {}
       },
-      bind: () => translate(localeDictionaries.en ?? {}),
+      bind: () => translate(localeDictionaries[locale] ?? {}),
     },
     connection: {
       rpc: {
@@ -159,7 +159,7 @@ function setupPage(overrides: Partial<typeof catalog> = {}, saveError?: string, 
     slots: {
       inject: (_owner: string, register: () => void) => register(),
       register: (options: Record<string, unknown>, component: (props: unknown) => unknown) => {
-        registration = { options, component }
+        if (options.name === 'plugins.bundle.config') registration = { options, component }
         return () => {}
       },
     },
@@ -189,6 +189,21 @@ function renderAgain(registration: { options: Record<string, unknown>; component
   return registration.component({ ...(registration.options.inject as () => Record<string, unknown>)(), view: 'page' })
 }
 
+function groupToggles(tree: unknown): Node[] {
+  return findAll(tree, node => node.type === 'button' && node.props.className === 'dpt-group-toggle')
+}
+
+function expandAllGroups(
+  registration: { options: Record<string, unknown>; component: (props: unknown) => unknown },
+  runtime: Runtime,
+  tree: unknown,
+) {
+  for (const button of groupToggles(tree)) {
+    if (button.props['aria-expanded'] === false) (button.props.onClick as () => void)()
+  }
+  return renderAgain(registration, runtime)
+}
+
 describe('management page client', () => {
   it('registers on the bundle configuration slot with the package key', () => {
     const { module, registration } = setupPage()
@@ -198,17 +213,280 @@ describe('management page client', () => {
     expect(registration.options.locale).toBe('progressiveTools')
   })
 
+
   it('splits tools into enabled and not-enabled groups', async () => {
     const { registration, runtime } = setupPage()
-    const tree = await renderPage(registration, runtime)
+    let tree = await renderPage(registration, runtime)
     const headings = findAll(tree, node => node.type === 'h4').map(node => texts(node).join(''))
     expect(headings).toEqual(['Enabled (2)', 'Not enabled (1)'])
+    tree = expandAllGroups(registration, runtime, tree)
     const switches = findAll(tree, node => node.props.role === 'switch')
     expect(switches.map(node => [node.props['aria-label'], node.props['aria-checked']])).toEqual([
       ['Toggle tool_search', true],
       ['Toggle read', true],
       ['Toggle bash', false],
     ])
+  })
+
+  it('groups built-in tools by function and plugin tools by plugin', async () => {
+    const tool = (name: string, enabled = false) => ({ name, description: `${name} fixture`, fixed: false, enabled })
+    const { registration, runtime } = setupPage({
+      tools: [
+        { name: 'tool_search', description: 'Finds tools.', fixed: true, enabled: true },
+        { name: 'read', description: 'Reads files.', fixed: false, enabled: true },
+        tool('glob'),
+        tool('grep'),
+        tool('job_list'),
+        tool('web_fetch'),
+        tool('web_search'),
+        tool('ide_lsp'),
+        tool('task_board_list'),
+        tool('web_crawl'),
+      ],
+      patterns: ['read'],
+    })
+    const tree = await renderPage(registration, runtime)
+    const sources = findAll(tree, node => node.type === 'h5').map(node => texts(node).join(''))
+    expect(sources).toEqual(['DSH built-in', 'Plugins'])
+    expect(texts(tree).join(' ')).not.toContain('grouped by function')
+    const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
+    expect(groups).toEqual([
+      'Files & directories (2)',
+      'Shell & terminal (1)',
+      'Web (2)',
+      'IDE Bridge (1)',
+      'Task Board (1)',
+      'Web Search Extend (1)',
+    ])
+    const expanded = expandAllGroups(registration, runtime, tree)
+    const switches = findAll(expanded, node => node.props.role === 'switch')
+    expect(switches.map(node => node.props['aria-label'])).toEqual([
+      'Toggle tool_search',
+      'Toggle read',
+      'Toggle glob',
+      'Toggle grep',
+      'Toggle job_list',
+      'Toggle web_fetch',
+      'Toggle web_search',
+      'Toggle ide_lsp',
+      'Toggle task_board_list',
+      'Toggle web_crawl',
+    ])
+  })
+
+  it('classifies host tools beyond the base surface as built-in', async () => {
+    const tool = (name: string) => ({ name, description: `${name} fixture`, fixed: false, enabled: false })
+    const { registration, runtime } = setupPage({
+      tools: [
+        { name: 'read', description: 'Reads files.', fixed: false, enabled: true },
+        tool('create_worktree'),
+        tool('str_replace_editor'),
+        tool('interrupt_agent'),
+        tool('session_event_read'),
+        tool('session_search'),
+        tool('ralph'),
+        tool('propose_action'),
+        tool('cordis_inspect_list'),
+        tool('ide_lsp'),
+        tool('acme_deploy'),
+        tool('cua'),
+        tool('lsp'),
+        tool('subagent'),
+        tool('cordis_define'),
+        tool('cordis_run'),
+        tool('terminal_list'),
+        tool('job_output'),
+        tool('read_page'),
+        tool('x_search'),
+      ],
+      patterns: ['read'],
+    })
+    const tree = await renderPage(registration, runtime)
+    const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
+    expect(groups).toEqual([
+      'Files & directories (2)',
+      'Shell & terminal (2)',
+      'Agents & collaboration (2)',
+      'Sessions & history (2)',
+      'Workflow & automation (1)',
+      'Interaction & display (2)',
+      'Tools & skills (4)',
+      'Acme (1)',
+      'IDE Bridge (1)',
+      'Web & X Search (2)',
+    ])
+  })
+
+  it('keeps generic verb prefixes in their two-token family', async () => {
+    const tool = (name: string) => ({ name, description: `${name} fixture`, fixed: false, enabled: false })
+    const { registration, runtime } = setupPage({
+      tools: [
+        { name: 'read', description: 'Reads files.', fixed: false, enabled: true },
+        tool('get_config'),
+        tool('get_user'),
+        tool('get_user_detail'),
+        tool('list_issues'),
+        tool('mystery'),
+      ],
+      patterns: ['read'],
+    })
+    const tree = await renderPage(registration, runtime)
+    const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
+    expect(groups).toEqual(['Get Config (1)', 'Get User (2)', 'List Issues (1)', 'Other plugins (1)'])
+    const expanded = expandAllGroups(registration, runtime, tree)
+    const switches = findAll(expanded, node => node.props.role === 'switch')
+    expect(switches.map(node => node.props['aria-label'])).toEqual([
+      'Toggle read',
+      'Toggle get_config',
+      'Toggle get_user',
+      'Toggle get_user_detail',
+      'Toggle list_issues',
+      'Toggle mystery',
+    ])
+  })
+
+  it('renders plugin group titles in the active locale', async () => {
+    const tool = (name: string) => ({ name, description: `${name} fixture`, fixed: false, enabled: false })
+    const { registration, runtime } = setupPage({
+      tools: [
+        { name: 'read', description: 'Reads files.', fixed: false, enabled: true },
+        tool('ide_lsp'),
+        tool('task_board_list'),
+        tool('read_page'),
+        tool('x_search'),
+        tool('acme_deploy'),
+        tool('mystery'),
+      ],
+      patterns: ['read'],
+    }, undefined, false, 'zh')
+    const tree = await renderPage(registration, runtime)
+    const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
+    expect(groups).toEqual(['Acme (1)', 'IDE 桥接 (1)', '任务看板 (1)', '网页与 X 搜索 (2)', '其他插件 (1)'])
+  })
+
+  it('renders empty sections without groups', async () => {
+    const { registration, runtime } = setupPage({ tools: [], patterns: [] })
+    const tree = await renderPage(registration, runtime)
+    expect(findAll(tree, node => node.type === 'h6')).toHaveLength(0)
+    const text = texts(tree).join(' ')
+    expect(text).toContain('No tools are enabled.')
+    expect(text).toContain('Every tool is enabled.')
+  })
+
+  it('keeps an unknown plugin family together', async () => {
+    const tool = (name: string) => ({ name, description: `${name} fixture`, fixed: false, enabled: false })
+    const { registration, runtime } = setupPage({
+      tools: [
+        { name: 'read', description: 'Reads files.', fixed: false, enabled: true },
+        tool('acme_deploy'),
+        tool('acme_rollback'),
+        tool('mystery'),
+      ],
+      patterns: ['read'],
+    })
+    const tree = await renderPage(registration, runtime)
+    const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
+    expect(groups).toEqual(['Acme (2)', 'Other plugins (1)'])
+    const expanded = expandAllGroups(registration, runtime, tree)
+    const switches = findAll(expanded, node => node.props.role === 'switch')
+    expect(switches.map(node => node.props['aria-label'])).toEqual([
+      'Toggle read',
+      'Toggle acme_deploy',
+      'Toggle acme_rollback',
+      'Toggle mystery',
+    ])
+  })
+
+  it('expands and collapses each section and pending group', async () => {
+    const { registration, runtime } = setupPage()
+    let tree = await renderPage(registration, runtime)
+    const heading = (id: string) => {
+      const index = id === 'dpt-enabled-tools' ? 0 : 1
+      const toggle = findAll(tree, node => node.props.className === 'dpt-section-toggle')[index]
+      if (toggle === undefined) throw new Error(`${id} toggle missing`)
+      return toggle
+    }
+    expect(heading('dpt-enabled-tools').props['aria-expanded']).toBe(true)
+    expect(heading('dpt-enabled-tools').props['aria-controls']).toBe('dpt-enabled-tools')
+    expect(heading('dpt-pending-tools').props['aria-expanded']).toBe(true)
+    expect(heading('dpt-pending-tools').props['aria-controls']).toBe('dpt-pending-tools')
+    expect(groupToggles(tree).every(node => node.props['aria-expanded'] === false)).toBe(true)
+    expect(findAll(tree, node => node.props.role === 'switch').map(node => node.props['aria-label'])).toEqual([
+      'Toggle tool_search',
+      'Toggle read',
+    ])
+
+    ;(heading('dpt-enabled-tools').props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    expect(heading('dpt-enabled-tools').props['aria-expanded']).toBe(false)
+    expect(findAll(tree, node => node.props['aria-controls'] === 'dpt-enabled-tools')).toHaveLength(0)
+    expect(findAll(tree, node => node.props.role === 'switch')).toHaveLength(0)
+
+    ;(heading('dpt-pending-tools').props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    expect(heading('dpt-pending-tools').props['aria-expanded']).toBe(false)
+    expect(findAll(tree, node => node.props['aria-controls'] === 'dpt-pending-tools')).toHaveLength(0)
+    expect(groupToggles(tree)).toHaveLength(0)
+
+    ;(heading('dpt-pending-tools').props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    const groups = groupToggles(tree)
+    expect(groups).toHaveLength(1)
+    expect(groups[0]?.props['aria-expanded']).toBe(false)
+    expect(findAll(tree, node => node.props.role === 'switch')).toHaveLength(0)
+
+    const onlyGroup = groups[0]
+    if (onlyGroup === undefined) throw new Error('pending group missing')
+    ;(onlyGroup.props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    expect(groupToggles(tree)[0]?.props['aria-expanded']).toBe(true)
+    expect(findAll(tree, node => node.props.role === 'switch').map(node => node.props['aria-label'])).toEqual([
+      'Toggle bash',
+    ])
+
+    const reopened = groupToggles(tree)[0]
+    if (reopened === undefined) throw new Error('pending group missing')
+    ;(reopened.props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    expect(groupToggles(tree)[0]?.props['aria-expanded']).toBe(false)
+    expect(findAll(tree, node => node.props.role === 'switch')).toHaveLength(0)
+  })
+
+  it('toggles pending subgroups independently and keeps them collapsed by default', async () => {
+    const tool = (name: string) => ({ name, description: `${name} fixture`, fixed: false, enabled: false })
+    const { registration, runtime } = setupPage({
+      tools: [
+        { name: 'read', description: 'Reads files.', fixed: false, enabled: true },
+        tool('glob'),
+        tool('grep'),
+        tool('job_list'),
+      ],
+      patterns: ['read'],
+    })
+    let tree = await renderPage(registration, runtime)
+    let groups = groupToggles(tree)
+    expect(groups.map(node => texts(node).join(''))).toEqual(['Files & directories (2)', 'Shell & terminal (1)'])
+    expect(groups.every(node => node.props['aria-expanded'] === false)).toBe(true)
+    expect(findAll(tree, node => node.props.role === 'switch')).toHaveLength(1)
+
+    const files = groups[0]
+    if (files === undefined) throw new Error('files group missing')
+    ;(files.props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    groups = groupToggles(tree)
+    expect(groups[0]?.props['aria-expanded']).toBe(true)
+    expect(groups[1]?.props['aria-expanded']).toBe(false)
+    expect(findAll(tree, node => node.props['aria-label'] === 'Toggle glob')).toHaveLength(1)
+    expect(findAll(tree, node => node.props['aria-label'] === 'Toggle job_list')).toHaveLength(0)
+
+    const shell = groups[1]
+    if (shell === undefined) throw new Error('shell group missing')
+    ;(shell.props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    groups = groupToggles(tree)
+    expect(groups[0]?.props['aria-expanded']).toBe(true)
+    expect(groups[1]?.props['aria-expanded']).toBe(true)
+    expect(findAll(tree, node => node.props['aria-label'] === 'Toggle job_list')).toHaveLength(1)
   })
 
   it('locks the switches when autoload supplies the surface', async () => {
@@ -234,7 +512,7 @@ describe('management page client', () => {
 
   it('adds a tool back to the visibility list', async () => {
     const { registration, runtime, writes } = setupPage()
-    const tree = await renderPage(registration, runtime)
+    const tree = expandAllGroups(registration, runtime, await renderPage(registration, runtime))
     const toggle = findAll(tree, node => node.props['aria-label'] === 'Toggle bash')[0]
     if (toggle === undefined) throw new Error('bash switch missing')
     ;(toggle.props.onClick as () => void)()
@@ -254,13 +532,13 @@ describe('management page client', () => {
     const alert = findAll(next, node => node.props.role === 'alert')
     expect(alert).toHaveLength(1)
     expect(texts(alert[0]).join('')).toBe('profile is read-only')
-    const switches = findAll(next, node => node.props.role === 'switch')
+    const switches = findAll(expandAllGroups(registration, runtime, next), node => node.props.role === 'switch')
     expect(switches.map(node => node.props['aria-checked'])).toEqual([true, true, false])
   })
 
   it('keeps the flip when the answer is lost but the write landed', async () => {
     const { registration, runtime } = setupPage({}, 'connection reset', true)
-    const tree = await renderPage(registration, runtime)
+    const tree = expandAllGroups(registration, runtime, await renderPage(registration, runtime))
     const toggle = findAll(tree, node => node.props['aria-label'] === 'Toggle bash')[0]
     if (toggle === undefined) throw new Error('bash switch missing')
     ;(toggle.props.onClick as () => void)()
@@ -268,7 +546,7 @@ describe('management page client', () => {
     runtime.reset()
     const next = registration.component({ ...(registration.options.inject as () => Record<string, unknown>)(), view: 'page' })
     expect(findAll(next, node => node.props.role === 'alert')).toHaveLength(0)
-    const switches = findAll(next, node => node.props.role === 'switch')
+    const switches = findAll(expandAllGroups(registration, runtime, next), node => node.props.role === 'switch')
     expect(switches.map(node => node.props['aria-checked'])).toEqual([true, true, true])
   })
 
@@ -281,6 +559,8 @@ describe('management page client', () => {
     tree = renderAgain(registration, runtime)
     const headings = findAll(tree, node => node.type === 'h4').map(node => texts(node).join(''))
     expect(headings).toEqual(['Enabled (1)', 'Not enabled (2)'])
+    const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
+    expect(groups).toEqual(['Files & directories (1)', 'Shell & terminal (1)'])
   })
 
   it('does not resurrect a disabled tool on the next toggle', async () => {
@@ -290,7 +570,7 @@ describe('management page client', () => {
     if (read === undefined) throw new Error('read switch missing')
     ;(read.props.onClick as () => void)()
     await new Promise(resolve => setTimeout(resolve, 300))
-    tree = renderAgain(registration, runtime)
+    tree = expandAllGroups(registration, runtime, renderAgain(registration, runtime))
     const bash = findAll(tree, node => node.props['aria-label'] === 'Toggle bash')[0]
     if (bash === undefined) throw new Error('bash switch missing')
     ;(bash.props.onClick as () => void)()

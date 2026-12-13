@@ -27,7 +27,7 @@ executor. `pnpm run baseline` is a character measurement, not a paid task run.
 | `remaining.spec.ts` | Autoload, auto profile, `run_code` model budget, cancellation, deferred-protocol probe, offline arms |
 | `render.spec.ts` | Compact rendering: signatures, enums, nested and constrained schemas, repeat notes, budget notices, sentence cuts, truncation |
 | `remote.spec.ts` | Management-page catalog snapshot, multi-scope union, live config provider, `setVisible` write through the editor and missing-editor rejection |
-| `client-page.spec.ts` | Management-page registration, grouping, switch rewriting, save failure/recovery, autoload lock |
+| `client-page.spec.ts` | Management-page registration, grouping by function and plugin, section and subgroup expand/collapse, switch rewriting, save failure/recovery, autoload lock |
 | `docs.spec.ts` | Relative markdown links resolve, regression rows name live tests, changelog version matches `package.json` |
 
 ## Regression scenarios
@@ -48,6 +48,8 @@ Each symptom below appeared in a real session before it was fixed.
 | The prompt promises family discovery when the mode is `matched` | `plugin.spec.ts` › omits the family hint when family discovery is matched | Prompt claims match the active discovery mode |
 | The legend calls a sibling's schema unseen while it is in history | `render.spec.ts` › documents every family marker the renderer emits | The legend claims only what this result can show |
 | A switch saves but the row stays in the same group | `client-page.spec.ts` › moves a toggled tool between the groups without remounting | Groups derive from the live pattern list, not load-time catalog flags |
+| A long not-enabled list buries related tools | `client-page.spec.ts` › groups built-in tools by function and plugin tools by plugin | Built-in names map to a function and plugin name prefixes map to a family |
+| The pending list is still a wall of rows after grouping | `client-page.spec.ts` › expands and collapses each section and pending group | Pending subgroups start collapsed and toggle independently |
 | Two quick switches bring a just-disabled tool back | `client-page.spec.ts` › does not resurrect a disabled tool on the next toggle | Pattern rewriting starts from the live list, never a stale snapshot |
 | A save reports success although the answer was lost | `client-page.spec.ts` › keeps the flip when the answer is lost but the write landed | Confirmation polls the reloaded Host state instead of trusting the RPC answer |
 
