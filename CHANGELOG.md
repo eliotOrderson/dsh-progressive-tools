@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-13
+
 ### Changed
 
 - The discovery prompt and the `tool_search` description now make a catalog
@@ -19,6 +21,18 @@ All notable changes to this project are documented here. The format follows
   entry point. Behavior, public exports, and the packaged paths are unchanged.
   The root `client.js` is now generated from `src/ui/` fragments by
   `scripts/build-client.mjs`; `pnpm run check` fails when it is stale.
+
+### Fixed
+
+- Search ranking no longer lets function words or partial family labels inflate
+  a score: tool queries drop common English function words, a built-in alias
+  table maps Chinese phrases and common English paraphrases to the vocabulary
+  tool definitions use, and a family label matches on word boundaries including
+  its plural forms. Abbreviations such as `US`, `IT`, and `ME` resolve by name,
+  while their lowercase pronoun forms match nothing.
+
+- An identifier-shaped query with no catalog name hit returns nothing instead of
+  filling `maxResults` from shared tokens.
 
 ## [0.9.1] - 2026-12-12
 

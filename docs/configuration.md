@@ -20,7 +20,7 @@ then fills them.
 
 ## Runtime compatibility
 
-Version `0.9.1` targets runtime `0.2.2-rc.5` and pins its core peers to that
+Version `0.10.0` targets runtime `0.2.2-rc.5` and pins its core peers to that
 tested version. Later prereleases are not covered without a new compatibility
 run. Host `deferLoading` is preserved on tools that stay on the stable surface;
 deferred catalog tools are omitted from the assembled request because

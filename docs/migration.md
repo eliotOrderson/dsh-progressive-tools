@@ -1,5 +1,22 @@
 # Upgrade guide
 
+## Upgrade to 0.10.0
+
+Reinstall from the new release asset, or `link:` the 0.10.0 checkout. No profile
+edit and no session migration are needed: the package name, composition entry
+id, public exports, wire protocol strings (`dsh-progressive-tools/v1`–`v3`), and
+definition ids are unchanged, so repeat compaction keeps working across the
+upgrade and a stored session still replays.
+
+Search results can differ from 0.9.1 for the same query. Queries drop common
+English function words, a built-in alias table expands Chinese phrases and
+common English paraphrases into tool vocabulary, and a family label matches on
+word boundaries including its plural forms. An identifier-shaped query with no
+catalog name hit now returns nothing instead of padding `maxResults` with
+shared-token matches, so a caller that relied on those near misses should search
+the exact name. The discovery prompt additionally asks for a catalog search
+before the model reports a capability as missing.
+
 ## Upgrade to 0.9.1
 
 Search results no longer carry the `@name@fingerprint` marker, and repeat
