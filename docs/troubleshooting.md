@@ -9,7 +9,8 @@
 | Empty catalog | Verify providers registered their tools in this agent's scope. Tools already directly visible are excluded from the deferred catalog. |
 | Search returns no match | Browse `status`, then query an exact name; add explicit groups and multilingual aliases for recurring vocabulary gaps. |
 | Dispatch says “has not been discovered” | Status alone does not grant discovery by default. Search the exact name before dispatch. |
-| Dispatch says “not in the deferred catalog” | Check whether the tool is already directly visible, unregistered, or restricted by another policy. |
+| Dispatch says “not in the deferred catalog” | Check whether the tool is directly visible, unregistered, listed in `disabledTools`, or restricted by another policy. |
+| A tool is absent from search and dispatch | Check `disabledTools` and the page's Disabled section. A plugin-fixed tool (in the mode that registers it) or an agent-scope tool in that list is ignored because it cannot be fully hidden. |
 | Hidden name is denied directly | This is expected. Use the discovered schema through `tool_dispatch`. |
 | A discovered tool still fails approval or validation | Inspect the underlying tool's policy and arguments. Discovery does not bypass execution controls. |
 | `run_code` or SDK assembly fails | Check host PTC configuration and its loaded runtime language; test native presentation to isolate the provider. |

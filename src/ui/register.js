@@ -5,7 +5,10 @@ function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-progressive-tools: dictionaries')
   const t = ctx.locale.bind(NS)
   const loadCatalog = () => loadTools(ctx)
-  const saveTools = patterns => callRemote(ctx, 'setVisible', { patterns })
+  const saveTools = updated => callRemote(ctx, 'setTools', {
+    visible: updated.visible,
+    disabled: updated.disabled,
+  })
   ctx.slots.inject(SLOT, () => ctx.slots.register({
     name: SLOT,
     key: PACKAGE,

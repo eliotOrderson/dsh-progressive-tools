@@ -21,6 +21,8 @@ export const DEFAULT_RESULT_BUDGET = false
 export const DEFAULT_RESULT_BUDGET_CHARACTERS = 8_000
 export const DEFAULT_FAMILY_DISCOVERY = 'family' as const
 export const DEFAULT_AUTOLOAD_MAX_TOOLS = 0
+/** Exact names hidden from both the direct surface and the deferred catalog. */
+export const DEFAULT_DISABLED_TOOLS: readonly string[] = []
 /** Keep in sync with the bundle patch in `cordis.patch.yml`; a test enforces it. */
 export const DEFAULT_ALWAYS_VISIBLE = [
   'read',

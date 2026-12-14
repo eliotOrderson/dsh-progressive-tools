@@ -8,7 +8,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { buildCatalog } from '../catalog/build.js'
 import { matchesToolName, samePatterns } from '../config/patterns.js'
-import { stableSurfaceNames } from '../config/surface.js'
+import { fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
 import { cloneSchemas } from '../protocol/events.js'
 import { ensureState, restoreFromEvents } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
@@ -52,14 +52,31 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
   const ownNames = ownScopedNames(runtime, state.agent)
   const schemas = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
   if (state.stableNames === undefined) {
-    state.stableNames = stableSurfaceNames(schemas, config)
+    const surface = stableSurfaceNames(schemas, config)
+    // Freeze what would have been direct without disabled entries. A later
+    // disabled-only edit filters this set instead of rescanning live schemas,
+    // so a tool registered after the first assembly cannot be promoted.
+    state.stableCandidates = new Set([
+      ...surface,
+      ...stableSurfaceNames(schemas, { ...config, disabledTools: [] }),
+    ])
+    state.stableNames = surface
     state.patterns = [...config.alwaysVisible]
+  } else {
+    const disabled = new Set(config.disabledTools)
+    const fixed = fixedSurfaceNames(config)
+    state.stableNames = new Set([...state.stableCandidates ?? state.stableNames]
+      .filter(name => !disabled.has(name) || ownNames.has(name) || fixed.has(name)))
   }
+  state.disabled = [...config.disabledTools]
   for (const name of ownNames) {
     if (name !== 'run_code') state.stableNames.add(name)
   }
+  const disabled = new Set(config.disabledTools)
   const managed = schemas.filter(schema =>
-    schema.name !== 'run_code' && !state.stableNames!.has(schema.name),
+    schema.name !== 'run_code'
+    && !state.stableNames!.has(schema.name)
+    && !disabled.has(schema.name),
   )
   state.progressive.catalog = buildCatalog(managed, config.groups, config.charactersPerToken)
   // Discovered names deliberately survive registry refreshes (for example a
@@ -78,13 +95,20 @@ function rebuildDynamicCatalog(runtime: Runtime, state: AgentState): void {
   const ownNames = ownScopedNames(runtime, state.agent)
   const unrestricted = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
   const restrictable = unrestricted.filter(schema => !ownNames.has(schema.name))
+  const disabled = new Set(config.disabledTools)
   const eagerNames = new Set(restrictable
-    .filter(schema => schema.name === config.toolName || matchesToolName(schema.name, config.alwaysVisible))
+    .filter(schema => schema.name === config.toolName
+      || (!disabled.has(schema.name) && matchesToolName(schema.name, config.alwaysVisible)))
     .map(schema => schema.name))
-  const managed = restrictable.filter(schema => !eagerNames.has(schema.name))
+  const managed = restrictable.filter(schema =>
+    !disabled.has(schema.name) && !eagerNames.has(schema.name),
+  )
   state.progressive.catalog = buildCatalog(managed, config.groups, config.charactersPerToken)
-  state.restrictableNames = new Set(restrictable.map(schema => schema.name))
+  state.restrictableNames = new Set(restrictable
+    .filter(schema => !disabled.has(schema.name))
+    .map(schema => schema.name))
   state.eagerNames = eagerNames
+  state.disabledNames = new Set([...disabled].filter(name => !ownNames.has(name) && !eagerNames.has(name)))
   if (state.restored) restoreSnapshot(state.progressive, previous)
   else {
     restoreFromEvents(runtime, state)
@@ -120,26 +144,41 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
 }
 
 export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
-  runtime.refreshPatterns()
+  runtime.refreshSurface()
   const state = ensureState(runtime, agent)
-  if (!samePatterns(state.patterns, runtime.config.alwaysVisible)) {
+  const patternsChanged = !samePatterns(state.patterns, runtime.config.alwaysVisible)
+  const disabledChanged = !samePatterns(state.disabled, runtime.config.disabledTools)
+  const previousGroups = new Set(state.progressive.catalog.groups.keys())
+  if (patternsChanged || disabledChanged) {
     state.patterns = [...runtime.config.alwaysVisible]
-    state.stableNames = undefined
-    // The catalog membership changed, so the frozen capability summary is stale.
-    state.capabilityText = undefined
+    state.disabled = [...runtime.config.disabledTools]
+    if (patternsChanged) {
+      state.stableNames = undefined
+      state.stableCandidates = undefined
+    }
     state.catalogDirty = true
   }
   const rebuilt = state.catalogDirty
   if (rebuilt) rebuildStableCatalog(runtime, state)
+  // Keep the frozen summary for a disabled-only edit unless a family appeared
+  // or disappeared. The late-registration freeze still wins over a stale but
+  // harmless summary; an empty family must disappear from the prompt.
+  const groupsChanged = previousGroups.size !== state.progressive.catalog.groups.size
+    || [...previousGroups].some(id => !state.progressive.catalog.groups.has(id))
+  if (patternsChanged || (disabledChanged && groupsChanged)) state.capabilityText = undefined
   if (rebuilt || state.restriction === undefined) installStableRestriction(runtime, state)
+  // Fixed and agent-scope names stay directly callable, so they are not denied.
+  state.disabledNames = new Set(state.disabled.filter(name => !state.stableNames?.has(name)))
   return state
 }
 
 export function prepareDynamicState(runtime: Runtime, agent: Agent, turn: number): AgentState {
-  runtime.refreshPatterns()
+  runtime.refreshSurface()
   const state = ensureState(runtime, agent)
-  if (!samePatterns(state.patterns, runtime.config.alwaysVisible)) {
+  if (!samePatterns(state.patterns, runtime.config.alwaysVisible)
+    || !samePatterns(state.disabled, runtime.config.disabledTools)) {
     state.patterns = [...runtime.config.alwaysVisible]
+    state.disabled = [...runtime.config.disabledTools]
     state.catalogDirty = true
   }
   state.progressive.currentTurn = Math.max(state.progressive.currentTurn, turn)

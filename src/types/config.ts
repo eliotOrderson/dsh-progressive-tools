@@ -23,6 +23,8 @@ export interface ResolvedConfig {
   readonly toolName: string
   readonly dispatchToolName: string
   readonly alwaysVisible: readonly string[]
+  /** Exact names kept off the direct surface and out of the deferred catalog. */
+  readonly disabledTools: readonly string[]
   readonly groups: readonly ToolGroupConfig[]
   readonly skillBindings: readonly SkillBindingConfig[]
   readonly maxResults: number

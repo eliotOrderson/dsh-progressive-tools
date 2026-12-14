@@ -19,15 +19,15 @@ executor. `pnpm run baseline` is a character measurement, not a paid task run.
 | --- | --- |
 | `catalog.spec.ts` | Group rules, lexical ranking, nested schema text, multilingual matching and estimates |
 | `state.spec.ts` | Dynamic activation, expiry, LRU, budget and snapshot behavior |
-| `plugin.spec.ts` | First assembly, discovery grants, routing, nested replay, bundle defaults and cleanup |
-| `agent-loop.spec.ts` | Actual first request, serialized tool equality and leading system-message equality after discovery/status |
+| `plugin.spec.ts` | First assembly, discovery grants, routing, nested replay, bundle defaults, disabled guidance in both modes, capability-summary family removal, Code Mode SDK and cleanup |
+| `agent-loop.spec.ts` | Actual first request, serialized tool equality, leading system-message equality after discovery/status, volatile disabled updates, stable restore and frozen-surface behavior after late registration |
 | `ptc.spec.ts` | Real host PTC bridge under ptc/both, both SDK renderers, direct-call denial, target validation and reload replay |
 | `cost.spec.ts` | Exact search, family shape, budgets, guidance, dispatch envelopes, result reads, coding profile, offline cost accounting |
 | `baseline-cli.spec.ts` | Deterministic character report for direct content and whole-object program returns |
 | `remaining.spec.ts` | Autoload, auto profile, `run_code` model budget, cancellation, deferred-protocol probe, offline arms |
 | `render.spec.ts` | Compact rendering: signatures, enums, nested and constrained schemas, repeat notes, budget notices, sentence cuts, truncation |
-| `remote.spec.ts` | Management-page catalog snapshot, multi-scope union, live config provider, `setVisible` write through the editor and missing-editor rejection |
-| `client-page.spec.ts` | Management-page registration, grouping by function and plugin, section and subgroup expand/collapse, switch rewriting, save failure/recovery, autoload lock |
+| `remote.spec.ts` | Management-page catalog snapshot, disabled and fixed-reason projection, mode-specific transport names, multi-scope union, live config provider, ignored-entry preservation, wildcard rejection, `setVisible`/`setTools` writes through the editor and missing-editor rejection |
+| `client-page.spec.ts` | Management-page registration, three-state controls, roving tab stop, grouping by function and plugin, section and subgroup expand/collapse, pattern rewriting, disabled override, save failure/recovery (including the disabled list), autoload lock |
 | `docs.spec.ts` | Relative markdown links resolve, regression rows name live tests, changelog version matches `package.json` |
 
 ## Regression scenarios
@@ -47,10 +47,12 @@ Each symptom below appeared in a real session before it was fixed.
 | A nested search hides a schema the program never returned | `cost.spec.ts` › does not treat a nested search as visible when the program did not return its text | Nested `run_code` results never prove model visibility |
 | The prompt promises family discovery when the mode is `matched` | `plugin.spec.ts` › omits the family hint when family discovery is matched | Prompt claims match the active discovery mode |
 | The legend calls a sibling's schema unseen while it is in history | `render.spec.ts` › documents every family marker the renderer emits | The legend claims only what this result can show |
-| A switch saves but the row stays in the same group | `client-page.spec.ts` › moves a toggled tool between the groups without remounting | Groups derive from the live pattern list, not load-time catalog flags |
+| A state change saves but the row stays in the same group | `client-page.spec.ts` › moves a toggled tool between the groups without remounting | Groups derive from the live pattern list, not load-time catalog flags |
 | A long not-enabled list buries related tools | `client-page.spec.ts` › groups built-in tools by function and plugin tools by plugin | Built-in names map to a function and plugin name prefixes map to a family |
 | The pending list is still a wall of rows after grouping | `client-page.spec.ts` › expands and collapses each section and pending group | Pending subgroups start collapsed and toggle independently |
-| Two quick switches bring a just-disabled tool back | `client-page.spec.ts` › does not resurrect a disabled tool on the next toggle | Pattern rewriting starts from the live list, never a stale snapshot |
+| Two quick state changes bring a just-deferred tool back | `client-page.spec.ts` › does not resurrect a tool moved to the pending state | Pattern rewriting starts from the live list, never a stale snapshot |
+| A disabled tool still appears in search or dispatch | `plugin.spec.ts` › hides a disabled tool from the request, search, status, dispatch, and direct calls | Disabled names leave the direct surface and the deferred catalog |
+| A wildcard re-enables a disabled tool | `plugin.spec.ts` › lets disabled beat a wildcard on the runtime surface | Disabled names leave the request even under a matching pattern |
 | A save reports success although the answer was lost | `client-page.spec.ts` › keeps the flip when the answer is lost but the write landed | Confirmation polls the reloaded Host state instead of trusting the RPC answer |
 
 These tests use the real `AgentLoop`, real scope binding (`createScope` plus

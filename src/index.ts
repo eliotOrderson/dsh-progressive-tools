@@ -47,7 +47,7 @@ export const inject = ['tools', 'systemPrompt']
  * Register the plugin.
  * @param ctx - plugin context.
  * @param input - raw user config; `install` resolves it and keeps the raw
- *   object so the volatile `alwaysVisible` read observes live writes.
+ *   object so the volatile surface fields observe live writes.
  */
 export function apply(ctx: Context, input: Config): void {
   install(ctx, input)

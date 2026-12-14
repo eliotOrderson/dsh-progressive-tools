@@ -17,6 +17,8 @@ whole schema.
 3. Deferred calls traverse the complete DSH execution pipeline (approval,
    guards, validation, timeout, result policy).
 4. A caller cannot bypass discovery by naming a hidden tool directly.
+5. A name in `disabledTools` leaves the direct surface and the deferred catalog;
+   fixed and agent-scope names are exempt because neither can be fully hidden.
 
 Only public Harness extension points are used: `ctx.systemPrompt.section()`,
 the `system-prompt/assemble` waterfall, `ctx.tools.restrict()`,
@@ -29,7 +31,9 @@ effects for cleanup.
 DSH assembles sections and schemas before `agent/pre-step`. On the first
 assembly for one agent the plugin freezes that session's stable name set:
 `tool_search`, `tool_dispatch`, `alwaysVisible` matches that exist at that
-moment, and the reserved `run_code` transport when the host exposes it.
+moment minus `disabledTools`, and the reserved `run_code` transport when the
+host exposes it. Autoload promotion and profile patterns are applied before the
+disabled exclusion, so neither can re-enable a disabled name.
 
 The registry keeps every tool executable in process. The agent-scoped
 restriction admits only the stable names, so the host's prompt provider and the
@@ -42,11 +46,18 @@ section is regenerated from the same names.
 The stable set never grows after the first assembly. `tools/change` marks the
 catalog dirty and the next prepare rebuilds the searchable catalog (from the
 unrestricted view), so a newly installed tool is discoverable in the same
-session without altering its prefix. A deliberate composition change may alter
-the prefix once.
+session without altering its prefix. The managed set also excludes
+`disabledTools`, so a disabled name is absent from search and `status`. A
+disabled-only edit reuses the frozen surface candidates and filters out the new
+names; the stable-set derivation does not re-scan the live registry, so it
+cannot promote a tool registered after the first assembly. The capability summary stays frozen across
+that edit unless a family appears or disappears. A deliberate composition
+change may alter the prefix once.
 
 `deferToolGuidance` removes a prompt section only when its name is an exact
-hidden-tool slot (`tool:<name>` or `tool:<name>:...`).
+hidden-tool slot (`tool:<name>` or `tool:<name>:...`). A disabled tool's slot is
+removed regardless of that option; folding it into the search guidance would
+leave instructions for a tool that can never be searched.
 
 ## Discovery
 
@@ -85,15 +96,22 @@ member table appears once. `schema` means the parameters are in the result;
 search; `skill` means a configured Skill supplies the contract. The whole
 family is discovered unless `familyDiscovery` is `matched`.
 
-`status` lists every deferred family with member names. It is browse-only by
-default; `statusGrantsDiscovery` turns it into a catalog-wide grant. A
+`status` lists every deferred family with member names; a family whose id is its
+only member's name is rendered once, because the family line already names that
+member. It is browse-only by default; `statusGrantsDiscovery` turns it into a
+catalog-wide grant. A
 successful `tools/result` commits the returned names to the agent's discovered
-set; failed or invalid searches do not mutate state.
+set; failed or invalid searches do not mutate state. A disabled name is absent
+from both paths, and an exact-name search returns an empty result instead of a
+"disabled" hint, so the model learns nothing about the hidden tool.
 
 ## Dispatch
 
 `tool_dispatch` requires `tool` to hold an exact discovered name and takes an
-optional JSON object in `arguments` (omitted means `{}`). A call wrapped as
+optional JSON object in `arguments` (omitted means `{}`). A disabled name is
+not a member of the catalog, so the membership check rejects it before any
+pipeline work; an already visible fixed or agent-scope name is not subject to
+the list. A call wrapped as
 `{"tool": "tool_dispatch", "arguments": {...}}` is unwrapped before resolution.
 Resolution walks the agent view, then each ancestor scope (where agent presets
 mount most tool plugins), then the global registry:
@@ -125,10 +143,10 @@ is replaced once in `tools/post-execute`. The program value is never truncated.
 
 ## Routing guard
 
-A monotonic `ctx.tools.guard()` allows stable direct names, denies deferred
-direct names, allows a nested execution whose parent token belongs to
-`tool_dispatch`, and lets descendants inherit that authorization for that
-execution tree. Tokens are registry-minted, so a caller cannot manufacture the
+A monotonic `ctx.tools.guard()` allows stable direct names, denies a disabled
+name that is not on the stable surface, denies deferred direct names, allows a
+nested execution whose parent token belongs to `tool_dispatch`, and lets
+descendants inherit that authorization for that execution tree. Tokens are registry-minted, so a caller cannot manufacture the
 parent capability; they are removed on result and cleanup. The guard prepares
 state on demand, so a call before the first assembly is still classified. It is
 a routing invariant, not an authorization boundary for the underlying
@@ -182,8 +200,9 @@ need provider-native definitions after search. Its lifecycle is corrected:
 initial restriction at `agent/created`, expiry reconciled at
 `agent/inbox/claimed`, successful search/skill results reinstall the
 restriction immediately, and the assembly filters the current assembly and
-regenerates Code Mode SDK text from the same set. Changing families changes the
-tool prefix and reduces cache reuse; scope-local tools cannot be hidden.
+regenerates Code Mode SDK text from the same set. `disabledTools` is excluded
+from the managed catalog and from eager names; scope-local tools cannot be
+hidden. Changing families changes the tool prefix and reduces cache reuse.
 
 ## Cleanup and management page
 
@@ -193,11 +212,13 @@ restrictions and clears authorization tokens.
 
 The browser half is a client bundle (`./client`, declared through `dsh.client`)
 that registers into `plugins.bundle.config`, keyed by the package name. The
-Host half exposes `progressiveTools/catalog` and `progressiveTools/setVisible`.
-The catalog projects every scope in each live agent's chain plus the resolved
-patterns; the write goes through `ctx.configEditor.edit()`, the same path every
-plugin page uses. `alwaysVisible` is volatile, so a saved list is committed into
-the running fiber, and `apply` re-reads it on each request without restarting
+Host half exposes `progressiveTools/catalog`, `progressiveTools/setVisible`, and
+`progressiveTools/setTools`. The catalog projects every scope in each live
+agent's chain plus the resolved patterns, disabled names, and the fixed reason
+for each row; the write goes through `ctx.configEditor.edit()`, the same path
+every plugin page uses. `alwaysVisible` and `disabledTools` are volatile, so a
+saved list is committed into the running fiber, and `apply` re-reads both on
+each request without restarting
 the plugin.
 
 ## Module layout

@@ -17,6 +17,7 @@ import {
   DEFAULT_CAPABILITY_SUMMARY_CHARACTERS,
   DEFAULT_CHARACTERS_PER_TOKEN,
   DEFAULT_DEFER_TOOL_GUIDANCE,
+  DEFAULT_DISABLED_TOOLS,
   DEFAULT_DISPATCH_TOOL_NAME,
   DEFAULT_FAMILY_DISCOVERY,
   DEFAULT_GROUPS,
@@ -47,6 +48,8 @@ export interface Config {
   readonly dispatchToolName?: string
   /** Tool-name wildcard patterns that stay directly visible. */
   readonly alwaysVisible?: readonly string[]
+  /** Exact tool names the model must not see, discover, or call. */
+  readonly disabledTools?: readonly string[]
   /** Ordered family rules. The first matching family owns a tool. */
   readonly groups?: readonly ToolGroupConfig[]
   /** Successful skill calls that make bound tools dispatchable. */
@@ -110,6 +113,8 @@ export const Config = z.object({
   dispatchToolName: z.string().default(DEFAULT_DISPATCH_TOOL_NAME),
   // Volatile: the management page edits it while the plugin keeps running.
   alwaysVisible: z.array(z.string()).default([...DEFAULT_ALWAYS_VISIBLE]).volatile(),
+  // Volatile for the same reason; exact names only, never patterns.
+  disabledTools: z.array(z.string()).default([...DEFAULT_DISABLED_TOOLS]).volatile(),
   groups: z.array(groupConfigSchema).default(DEFAULT_GROUPS.map(group => ({
     ...group,
     description: group.description ?? '',

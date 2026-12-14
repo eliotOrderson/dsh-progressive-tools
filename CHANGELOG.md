@@ -8,12 +8,35 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The management page's tool switch becomes a three-state control: enabled,
+  not enabled (deferred), and disabled. A disabled name leaves the direct
+  surface, the deferred catalog, the capability summary, and its `tool:<name>`
+  prompt guidance; search, `status`, direct calls, and `tool_dispatch` no
+  longer reach it, and an exact-name search returns no "disabled" hint. The
+  page writes `alwaysVisible` and `disabledTools` in one edit through the
+  configuration editor. Fixed plugin tools and agent-scope tools stay fixed and
+  cannot be disabled.
+
 - The management page groups not-enabled tools by function for DSH's own
   tools and by plugin for tools that plugins inject. Both the enabled and
   not-enabled sections expand and collapse independently, and every pending
   subgroup starts collapsed and toggles on its own.
 
 ### Fixed
+
+- Disabled tools now lose their `tool:<name>` prompt guidance in `dynamic`
+  mode too; previously that mode had no disabled-name check for guidance.
+- A management-page save preserves stored `disabledTools` entries that name
+  plugin-fixed or agent-scope tools, so saving from one agent cannot silently
+  re-enable that tool for another agent.
+- A disabled-only edit reuses the frozen stable-surface candidates instead of
+  rescanning live schemas, so a tool registered after the first assembly cannot
+  be promoted by disabling an unrelated tool. The capability summary stays
+  frozen unless a family appears or disappears.
+- `disabledTools` rejects wildcard entries in config resolution and in the
+  page save path instead of storing an inert name that matches nothing.
+- The three-state management control uses a roving tab stop and
+  Arrow/Home/End keys.
 
 - The built-in function groups recognize the shipped DSH tools that are
   deferred by default (`cua`, `lsp`, the `cordis_*` verbs, and the

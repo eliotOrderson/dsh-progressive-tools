@@ -65,12 +65,11 @@ const CSS = `
 .dpt-row-name{display:flex;align-items:center;gap:6px;font-weight:500;overflow-wrap:anywhere}
 .dpt-row-meta{color:var(--dsw-alias-label-caption,inherit);font-size:12px;line-height:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .dpt-chip{display:inline-flex;align-items:center;flex:0 0 auto;height:18px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:400;line-height:16px;color:var(--dsw-alias-label-secondary,inherit);background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12))}
-.dpt-switch{box-sizing:border-box;position:relative;flex:0 0 auto;width:36px;height:20px;padding:2px;border:0;border-radius:10px;background:var(--dsw-alias-border-l3,rgba(127,127,127,.4));cursor:pointer}
-.dpt-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary,#4d6bfe)}
-.dpt-switch:disabled{cursor:default;opacity:.5}
-.dpt-switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:2px}
-.dpt-switch-thumb{display:block;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-label-primary-foreground,#fff);transition:transform .12s ease}
-.dpt-switch[aria-checked=true] .dpt-switch-thumb{transform:translate(16px)}
+.dpt-state{appearance:none;border:0;border-radius:10px;min-width:44px;height:22px;padding:0 8px;background:0 0;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:11px;line-height:22px;white-space:nowrap;cursor:pointer}
+.dpt-states{display:inline-flex;flex:0 0 auto;align-items:center;gap:2px;padding:2px;border:.5px solid var(--dsw-alias-border-l4,rgba(127,127,127,.25));border-radius:12px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12))}
+.dpt-state[aria-checked=true]{background:var(--dsw-alias-brand-primary,#4d6bfe);color:var(--dsw-alias-label-primary-foreground,#fff)}
+.dpt-state:disabled{cursor:default;opacity:.5}
+.dpt-state:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:2px}
 .dpt-retry{justify-self:start;display:inline-flex;align-items:center;height:28px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4,rgba(127,127,127,.3));border-radius:8px;color:var(--dsw-alias-label-primary,inherit);background:0 0;font:inherit;font-size:12px;cursor:pointer}
 .dpt-retry:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
 .dpt-footnote{margin:0;color:var(--dsw-alias-label-caption,inherit);font-size:12px;line-height:18px}

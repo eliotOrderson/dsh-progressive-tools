@@ -54,6 +54,18 @@ describe('catalogSnapshot', () => {
     expect(fixed(true)).toBe(true)
     expect(fixed(false)).toBe(false)
   })
+
+  it('does not claim stable-only transport names in dynamic mode', () => {
+    const config = resolveConfig({ mode: 'dynamic', resultBudget: true })
+    const snapshot = catalogSnapshot(
+      [schema('tool_search'), schema('tool_dispatch'), schema('tool_result_read'), schema('read')],
+      config,
+    )
+    const entry = (name: string) => snapshot.tools.find(tool => tool.name === name)
+    expect(entry('tool_search')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
+    expect(entry('tool_dispatch')).toMatchObject({ fixed: false, fixedReason: null })
+    expect(entry('tool_result_read')).toMatchObject({ fixed: false, fixedReason: null })
+  })
 })
 
 describe('catalog Remote', () => {
@@ -76,6 +88,7 @@ describe('catalog Remote', () => {
       methods: [
         { method: 'catalog', invocation: { kind: 'direct' } },
         { method: 'setVisible', invocation: { kind: 'direct' } },
+        { method: 'setTools', invocation: { kind: 'direct' } },
       ],
     })
     expect(Reflect.get(remote as object, 'typertRemote')).toMatchObject({
@@ -140,7 +153,38 @@ describe('catalog Remote', () => {
     const own = remote.catalog().tools.find(entry => entry.name === 'own_tool')
     expect(own?.enabled).toBe(true)
     expect(own?.fixed).toBe(true)
+    expect(own?.fixedReason).toBe('agent-scope')
+    expect(own?.disabled).toBe(false)
     await plugin.dispose()
+  })
+
+  it('reports disabled names without letting them touch fixed tools', () => {
+    const config = resolveConfig({ alwaysVisible: ['read'], disabledTools: ['bash', 'tool_search'] })
+    const snapshot = catalogSnapshot(
+      [schema('tool_dispatch'), schema('tool_search'), schema('read'), schema('bash')],
+      config,
+    )
+    expect(snapshot.disabled).toEqual(['bash'])
+    const bash = snapshot.tools.find(entry => entry.name === 'bash')
+    expect(bash).toMatchObject({ enabled: false, disabled: true, fixed: false, fixedReason: null })
+    const search = snapshot.tools.find(entry => entry.name === 'tool_search')
+    expect(search).toMatchObject({ enabled: true, disabled: false, fixed: true, fixedReason: 'plugin' })
+    const read = snapshot.tools.find(entry => entry.name === 'read')
+    expect(read).toMatchObject({ enabled: true, disabled: false, fixedReason: null })
+  })
+
+  it('keeps autoload from promoting a disabled tool', () => {
+    const config = resolveConfig({ alwaysVisible: ['read'], autoloadMaxTools: 5, disabledTools: ['bash'] })
+    const snapshot = catalogSnapshot(
+      [schema('tool_search'), schema('tool_dispatch'), schema('read'), schema('bash'), schema('mystery')],
+      config,
+    )
+    expect(snapshot.autoload).toBe(true)
+    expect(snapshot.tools.find(entry => entry.name === 'bash')).toMatchObject({
+      enabled: false,
+      disabled: true,
+    })
+    expect(snapshot.tools.find(entry => entry.name === 'mystery')?.enabled).toBe(true)
   })
 
   it('reports a missing config editor instead of claiming a save', async () => {
@@ -151,6 +195,7 @@ describe('catalog Remote', () => {
     await plugin
     const remote = (ctx as unknown as { get(name: string): unknown }).get('progressiveTools') as ProgressiveToolsCatalog
     await expect(remote.setVisible(['read'])).rejects.toThrow('Configuration cannot be saved')
+    await expect(remote.setTools(['read'], ['bash'])).rejects.toThrow('Configuration cannot be saved')
     await plugin.dispose()
   })
 
@@ -177,20 +222,106 @@ describe('catalog Remote', () => {
     expect(written).toEqual({ mode: 'stable-proxy', alwaysVisible: ['read', 'bash'] })
   })
 
+  it('writes both surface lists and filters fixed and agent-scope names', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    const agent = {} as Agent
+    ctx.provide('agents', { list: () => [agent] })
+    let written: unknown
+    ctx.provide('configEditor', {
+      edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
+        written = change({ mode: 'stable-proxy', alwaysVisible: ['read'], disabledTools: ['bash'] })
+      },
+    })
+    const remote = new ProgressiveToolsCatalog(
+      ctx,
+      () => resolveConfig({}),
+      { id: 'dsh-progressive-tools' },
+      () => new Set(['own_tool']),
+    )
+    await expect(remote.setTools(
+      ['read', 'bash'],
+      ['bash', 'own_tool', 'tool_search', 'run_code'],
+    )).resolves.toEqual({
+      saved: true,
+      patterns: ['read'],
+      disabled: ['bash'],
+    })
+    expect(written).toEqual({
+      mode: 'stable-proxy',
+      alwaysVisible: ['read'],
+      disabledTools: ['bash'],
+    })
+  })
+
+  it('preserves ignored disabled entries so a save cannot re-enable them for another agent', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    const agent = {} as Agent
+    ctx.provide('agents', { list: () => [agent] })
+    let written: unknown
+    ctx.provide('configEditor', {
+      edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
+        written = change({
+          mode: 'stable-proxy',
+          alwaysVisible: ['read'],
+          disabledTools: ['bash', 'own_tool', 'tool_search', 'run_code'],
+        })
+      },
+    })
+    const remote = new ProgressiveToolsCatalog(
+      ctx,
+      () => resolveConfig({ disabledTools: ['bash', 'own_tool', 'tool_search', 'run_code'] }),
+      { id: 'dsh-progressive-tools' },
+      () => new Set(['own_tool']),
+    )
+    await expect(remote.setTools(['read'], ['bash'])).resolves.toEqual({
+      saved: true,
+      patterns: ['read'],
+      disabled: ['bash'],
+    })
+    expect(written).toEqual({
+      mode: 'stable-proxy',
+      alwaysVisible: ['read'],
+      disabledTools: ['bash', 'own_tool', 'tool_search', 'run_code'],
+    })
+  })
+
+  it('rejects wildcard disabled names instead of silently writing an inert entry', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    let edited = false
+    ctx.provide('configEditor', {
+      edit: async () => { edited = true },
+    })
+    const remote = new ProgressiveToolsCatalog(
+      ctx,
+      () => resolveConfig({}),
+      { id: 'dsh-progressive-tools' },
+    )
+    await expect(remote.setTools(['read'], ['browser_*'])).rejects.toThrow(/exact tool names/)
+    expect(edited).toBe(false)
+  })
+
   it('re-reads the config provider so a live save is visible immediately', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
     ctx.tools.register(tool('read'))
     ctx.tools.register(tool('bash'))
-    let current = resolveConfig({ alwaysVisible: ['read'] })
+    let current = resolveConfig({ alwaysVisible: ['read'], disabledTools: ['bash'] })
     const remote = new ProgressiveToolsCatalog(ctx, () => current, undefined)
     const enabledOf = (name: string): boolean | undefined =>
       remote.catalog().tools.find(entry => entry.name === name)?.enabled
     expect(enabledOf('bash')).toBe(false)
+    expect(remote.catalog().disabled).toEqual(['bash'])
     current = resolveConfig({ alwaysVisible: ['read', 'bash'] })
     expect(enabledOf('bash')).toBe(true)
     expect(remote.catalog().patterns).toEqual(['read', 'bash'])
+    expect(remote.catalog().disabled).toEqual([])
     await Promise.resolve()
   })
 })

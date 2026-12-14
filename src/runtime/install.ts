@@ -13,7 +13,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { samePatterns } from '../config/patterns.js'
-import { liveValue, nonEmpty, resolveConfig, surfacePatterns } from '../config/resolve.js'
+import { liveValue, nonEmpty, resolveConfig, resolveDisabledTools, surfacePatterns } from '../config/resolve.js'
 import type { Config } from '../config/schema.js'
 import { provideCatalogRemote } from '../host/remote.js'
 import type { ResolvedConfig } from '../types/index.js'
@@ -26,9 +26,9 @@ import { ownScopedNames } from './restriction.js'
 
 export interface Runtime {
   readonly ctx: Context
-  /** Mutable: refreshPatterns replaces it when the volatile list changes. */
+  /** Mutable: refreshSurface replaces it when a volatile field changes. */
   config: ResolvedConfig
-  /** Raw user config; the volatile `alwaysVisible` value is read from it. */
+  /** Raw user config; the volatile surface fields are read from it. */
   readonly input: Config
   readonly states: WeakMap<Agent, AgentState>
   readonly liveStates: Set<AgentState>
@@ -39,7 +39,8 @@ export interface Runtime {
   readonly pipeline: ToolExecutionPipeline
   restrictionMutationDepth: number
   readonly readPatterns: () => readonly string[]
-  readonly refreshPatterns: () => void
+  readonly readDisabledTools: () => readonly string[]
+  readonly refreshSurface: () => void
   readonly currentConfig: () => ResolvedConfig
   readonly discoverGroups: (state: AgentState, groups: readonly string[]) => void
   readonly applySkillBinding: (state: AgentState, argumentsValue: unknown, turn: number) => void
@@ -66,7 +67,8 @@ export function install(ctx: Context, input: Config): void {
     }),
     restrictionMutationDepth: 0,
     readPatterns,
-    refreshPatterns,
+    readDisabledTools,
+    refreshSurface,
     currentConfig,
     discoverGroups: (state, groups) => discoverGroups(state, groups),
     applySkillBinding: (state, argumentsValue, turn) => applySkillBinding(runtime, state, argumentsValue, turn),
@@ -84,19 +86,30 @@ export function install(ctx: Context, input: Config): void {
       .map((pattern, index) => nonEmpty(pattern, `alwaysVisible[${index}]`))
   }
 
-  function refreshPatterns(): void {
-    const next = runtime.readPatterns()
-    if (samePatterns(next, runtime.config.alwaysVisible)) return
-    runtime.config = { ...runtime.config, alwaysVisible: next }
+  function readDisabledTools(): readonly string[] {
+    const raw = runtime.input === undefined
+      ? undefined
+      : liveValue(Reflect.get(runtime.input as object, 'disabledTools'))
+    return resolveDisabledTools(raw)
+  }
+
+  function refreshSurface(): void {
+    const nextPatterns = runtime.readPatterns()
+    const nextDisabled = runtime.readDisabledTools()
+    if (samePatterns(nextPatterns, runtime.config.alwaysVisible)
+      && samePatterns(nextDisabled, runtime.config.disabledTools)) return
+    runtime.config = { ...runtime.config, alwaysVisible: nextPatterns, disabledTools: nextDisabled }
   }
 
   function currentConfig(): ResolvedConfig {
     // A page read must not mutate the config a live assembly is using: report a
     // detached view, and let the next step's prepare apply the change.
-    const next = runtime.readPatterns()
-    return samePatterns(next, runtime.config.alwaysVisible)
+    const nextPatterns = runtime.readPatterns()
+    const nextDisabled = runtime.readDisabledTools()
+    return samePatterns(nextPatterns, runtime.config.alwaysVisible)
+      && samePatterns(nextDisabled, runtime.config.disabledTools)
       ? runtime.config
-      : { ...runtime.config, alwaysVisible: next }
+      : { ...runtime.config, alwaysVisible: nextPatterns, disabledTools: nextDisabled }
   }
 
   provideCatalogRemote(ctx, runtime.currentConfig, agent => ownScopedNames(runtime, agent))

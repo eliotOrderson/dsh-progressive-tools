@@ -32,7 +32,7 @@ unchanged across discovery. That run used the then-default nine-definition
 surface; the current bundle default is the list under Configure.
 
 <p align="center">
-  <img src="docs/assets/tool-page.png" alt="The plugin's own page in Plugins: every tool of the composition, grouped into Enabled and Not enabled, each with a switch" width="880">
+  <img src="docs/assets/tool-page.png" alt="The plugin's own page in Plugins: the composition's tools and their states" width="880">
 </p>
 
 *The plugin page follows the app's own language and theme; this capture uses the Chinese UI.*
@@ -66,7 +66,7 @@ dsh web
 host `0.1.7-rc.2`; once this package is published, the same command takes
 `npm:@mr.robot/dsh-progressive-tools@<version>`.
 
-Then open **Plugins** and the plugin's own entry to switch tools on and off.
+Then open **Plugins** and the plugin's own entry to set each tool's state.
 The composed layer must contain one `dsh-progressive-tools` row; the dump
 command above confirms it. Requirements: Node.js `^22.19.0` or `>=24.0.0`, and
 host `0.2.2-rc.5` with its exact core peer versions. The unscoped npm name
@@ -128,9 +128,11 @@ Dispatch takes the exact name in `tool` and the target's own parameters in
 ```
 
 `tool_search` also accepts `{"action":"status"}`, which lists every deferred
-family with its member names. The listing is browse-only by default, so
-dispatching an unseen name still needs one exact-name search; deployments that
-prefer immediate access can set `statusGrantsDiscovery: true`. Results are
+family with its member names. A family whose id is its only member's name
+appears once, because the family line already names that member. The listing is
+browse-only by default, so dispatching an unseen name still needs one exact-name
+search; deployments that prefer immediate access can set
+`statusGrantsDiscovery: true`. Results are
 append-only conversation content and never add native definitions to the
 top-level request.
 
@@ -185,7 +187,8 @@ The default row ships in the bundle patch, and any profile
 
 A profile row replaces the bundle row's whole `config` object, so a hand-written
 row should carry every field it wants; the management page writes the updated
-list into the profile row and keeps that row's other keys. Family rules improve search without changing the stable
+`alwaysVisible` and `disabledTools` lists into the profile row and keeps that row's
+other keys. Family rules improve search without changing the stable
 surface:
 
 ```yaml
@@ -211,25 +214,81 @@ in `dynamic` mode), and any config edit changes prompt bytes once. See
 
 Open **Plugins**, then this plugin's entry. The page lists every tool of the
 current composition, including tools an agent preset mounts per agent, under
-**Enabled** and **Not enabled**; each switch saves `alwaysVisible` through the
-profile's configuration editor. Not-enabled tools are grouped by function for
-DSH's own tools and by plugin for tools that plugins inject; both sections and
-every pending subgroup collapse independently, and subgroups start collapsed.
-Tools mounted in an agent's own scope cannot be
-restricted away, so the page marks them fixed. Turning a tool off moves it into the on-demand
-catalog, where `tool_search` still finds it and `tool_dispatch` still calls it.
+**Enabled**, **Not enabled**, and **Disabled**. Each row writes `alwaysVisible`
+and `disabledTools` through the profile's configuration editor:
 
-> [!NOTE]
-> `tool_search` and `tool_dispatch` stay fixed; `tool_result_read` exists only
-> when `resultBudget` is on in `stable-proxy` mode.
+- **Enabled**: the definition is in every request and the tool is called directly.
+- **Not enabled**: the tool moves to the on-demand catalog, where `tool_search`
+  finds it and `tool_dispatch` calls it.
+- **Disabled**: the tool leaves every model-facing path; the next two sections
+  list exactly which paths and which tools this state accepts.
 
-A save applies without restarting the plugin: the next request assembles with
-the new surface, so expect the same one-time prefix-cache reset as a hand edit.
+Not-enabled tools are grouped by function for DSH's own tools and by plugin for
+tools that plugins inject; all three sections and every pending subgroup
+collapse independently, and subgroups start collapsed.
+
+### Which tools can be disabled
+
+Every tool listed in the page can be disabled except two fixed groups:
+
+- `tool_search` in both modes, plus `tool_dispatch` and `tool_result_read`
+  (the last only when `resultBudget` is on) in `stable-proxy` mode, are the
+  plugin's own transport. They stay available so discovery and dispatch keep
+  working, and the page marks them **Plugin-fixed**.
+- Tools registered in a live agent's own scope cannot be hidden by the host.
+  They stay directly available, and the page marks them **Agent scope** and
+  locks their control.
+
+The Code Mode `run_code` transport is not a selectable tool: the page does not
+list it, and the config resolver drops it from `disabledTools`.
+
+Every other row — DSH built-ins, global tools, and tools a preset or plugin
+mounts on an ancestor scope — can move to **Disabled**. A row already in
+**Enabled** or **Not enabled** can be disabled from the same control. With
+`autoloadMaxTools` positive, autoload supplies the remaining tools and the page
+locks every state control; turn it off to change a state. Disabled entries stay
+disabled while autoload is on.
+
+### What disabled does
+
+A disabled tool is not merely removed from the default surface. The plugin
+removes the name from:
+
+- the top-level tool list of every request, so the model never receives its
+  schema;
+- the deferred catalog, so neither `tool_search` nor
+  `tool_search action=status` returns it, even for an exact-name query;
+- the generated Code Mode SDK bindings and its `tool:<name>` prompt guidance;
+- the capability summary when the tool was the only member of its family.
+
+A direct call and `tool_dispatch` fail as if the name were not in the catalog;
+in `stable-proxy` mode the routing guard also rejects a disabled name, while
+dynamic mode hides it through the restricted view. The list stores exact names only
+and wins over `alwaysVisible` patterns and `autoloadMaxTools`, so neither can
+re-enable the tool. Disabling a tool that was previously enabled removes its
+exact name from `alwaysVisible`; a covering wildcard is rewritten by the page.
+The row stays in the **Disabled** section so it can be restored later. A
+disabled-only save also reuses the frozen surface, so a tool registered after
+the first assembly stays in the catalog instead of being promoted. A page save
+preserves stored entries naming fixed or agent-scope tools, so saving from one
+agent cannot re-enable that tool for another.
+
+This is model reachability, not uninstallation: the definition stays registered
+in the process, so the setting neither unregisters it nor acts as an
+authorization boundary; other plugins can still reach the definition through
+their own programmatic path. A schema or search result already present in a live
+conversation's history cannot be erased; disabling stops new exposure and
+rejects calls, while a new session sees nothing. The state applies on the next
+request without a restart and may reset the provider prefix cache once, like any
+other composition edit.
 
 ## Security model
 
 - Stable mode narrows the agent-scoped tool view with `tools.restrict()`; the
   registry still registers every tool.
+- `disabledTools` removes names from the direct surface, the deferred catalog,
+  the capability summary, and that tool's prompt guidance; the monotonic guard
+  also denies a direct disabled name. Fixed and agent-scope tools are exempt.
 - A monotonic guard denies direct calls to deferred names and allows only
   dispatcher-owned nested execution trees.
 - `tool_dispatch` re-enters the ordinary pipeline with the original agent,

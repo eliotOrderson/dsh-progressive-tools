@@ -66,9 +66,10 @@ resume state comes from presentation metadata, including nested
 
 The bundle patch now defaults `alwaysVisible` to `read, edit, bash, skill,
 write, web_search, todo_write, ask_user_question`. A profile row that sets its
-own `alwaysVisible` keeps that list; the plugin page switches write into the
-profile row. Tools registered in an agent's own scope are always direct and are
-marked fixed on the page.
+own `alwaysVisible` keeps that list; the plugin page writes `alwaysVisible` and
+`disabledTools` into the profile row. The latter defaults to an empty list and
+is safe to omit. Tools registered in an agent's own scope are always direct and
+are marked fixed on the page.
 
 ### Dispatch call shape
 

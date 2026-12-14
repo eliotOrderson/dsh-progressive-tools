@@ -13,6 +13,20 @@ export interface SurfaceSchema {
   readonly name: string
 }
 
+/**
+ * Names the plugin keeps directly callable regardless of patterns. Dynamic
+ * mode only registers the discovery tool, so the transport exemptions are
+ * stable-mode only.
+ */
+export function fixedSurfaceNames(config: ResolvedConfig): ReadonlySet<string> {
+  const names = new Set<string>([config.toolName])
+  if (config.mode === 'stable-proxy') {
+    names.add(config.dispatchToolName)
+    if (config.resultBudget) names.add('tool_result_read')
+  }
+  return names
+}
+
 function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: ResolvedConfig): Set<string> {
   let patterns = config.alwaysVisible
   if (config.profile === 'auto' && samePatterns(patterns, DEFAULT_ALWAYS_VISIBLE)) {
@@ -21,11 +35,11 @@ function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: Resolved
     )
     if (terminal) patterns = [...DEFAULT_ALWAYS_VISIBLE, ...CODING_PROFILE_PATTERNS]
   }
+  const disabled = new Set(config.disabledTools)
+  const fixed = fixedSurfaceNames(config)
   return new Set(schemas
-    .filter(schema => schema.name === config.toolName
-      || schema.name === config.dispatchToolName
-      || (config.resultBudget && schema.name === 'tool_result_read')
-      || matchesToolName(schema.name, patterns))
+    .filter(schema => fixed.has(schema.name)
+      || (!disabled.has(schema.name) && matchesToolName(schema.name, patterns)))
     .map(schema => schema.name))
 }
 
@@ -38,7 +52,10 @@ function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: Resolved
 export function stableSurfaceNames(schemas: readonly SurfaceSchema[], config: ResolvedConfig): Set<string> {
   const names = patternSurfaceNames(schemas, config)
   if (config.autoloadMaxTools <= 0) return names
-  const deferred = schemas.filter(schema => schema.name !== 'run_code' && !names.has(schema.name))
+  const disabled = new Set(config.disabledTools)
+  const deferred = schemas.filter(schema =>
+    schema.name !== 'run_code' && !names.has(schema.name) && !disabled.has(schema.name),
+  )
   if (deferred.length > 0 && deferred.length <= config.autoloadMaxTools) {
     for (const schema of deferred) names.add(schema.name)
   }
@@ -54,6 +71,9 @@ export function stableSurfaceNames(schemas: readonly SurfaceSchema[], config: Re
 export function autoloadsSurface(schemas: readonly SurfaceSchema[], config: ResolvedConfig): boolean {
   if (config.autoloadMaxTools <= 0) return false
   const stable = patternSurfaceNames(schemas, config)
-  const deferred = schemas.filter(schema => schema.name !== 'run_code' && !stable.has(schema.name))
+  const disabled = new Set(config.disabledTools)
+  const deferred = schemas.filter(schema =>
+    schema.name !== 'run_code' && !stable.has(schema.name) && !disabled.has(schema.name),
+  )
   return deferred.length > 0 && deferred.length <= config.autoloadMaxTools
 }

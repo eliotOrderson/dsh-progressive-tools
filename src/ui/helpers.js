@@ -8,10 +8,11 @@ function matches(name, patterns) {
   return patterns.some(pattern => wildcard(pattern).test(name))
 }
 
-/** The names the page currently shows as on or off, from its live list. */
-function surfaceNames(tools, patterns, autoload) {
+/** The names the page currently shows as enabled, from its live lists. */
+function surfaceNames(tools, patterns, autoload, disabled) {
   const set = new Set()
   for (const tool of tools) {
+    if (!tool.fixed && disabled.has(tool.name)) continue
     if (tool.fixed || autoload === true || matches(tool.name, patterns)) set.add(tool.name)
   }
   return set
@@ -23,13 +24,22 @@ function messageOf(problem) {
 }
 
 /**
- * Rewrite the visibility patterns for one toggle while keeping the ones the
- * user never contradicted. A pattern survives only if every tool it covers
- * stays enabled; otherwise the remaining matches become exact names.
+ * Apply one tri-state change and rewrite the visibility patterns while keeping
+ * the ones the user never contradicted. A pattern survives only if every tool
+ * it covers is still enabled; otherwise the remaining matches become exact
+ * names. Disabled names are never matched, so a covering wildcard cannot bring
+ * one back.
  */
-function nextPatterns(tools, patterns, autoload, name, enabled) {
-  const currently = surfaceNames(tools, patterns, autoload)
-  if (enabled) currently.add(name)
+function nextSurface(tools, patterns, disabled, autoload, name, state) {
+  const target = tools.find(tool => tool.name === name)
+  if (target === undefined || target.fixed) {
+    return { visible: [...patterns], disabled: [...disabled] }
+  }
+  const nextDisabled = new Set(disabled)
+  if (state === 'disabled') nextDisabled.add(name)
+  else nextDisabled.delete(name)
+  const currently = surfaceNames(tools, patterns, autoload, nextDisabled)
+  if (state === 'enabled') currently.add(name)
   else currently.delete(name)
   const kept = []
   for (const pattern of patterns) {
@@ -41,7 +51,7 @@ function nextPatterns(tools, patterns, autoload, name, enabled) {
     if (matches(tool.name, kept)) continue
     kept.push(tool.name)
   }
-  return kept
+  return { visible: kept, disabled: [...nextDisabled].sort() }
 }
 
 function withTimeout(promise, ms) {

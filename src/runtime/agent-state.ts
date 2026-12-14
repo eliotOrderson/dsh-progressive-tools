@@ -32,8 +32,14 @@ export interface AgentState {
   restrictableNames: Set<string>
   eagerNames: Set<string>
   stableNames: Set<string> | undefined
+  /** Stable candidates frozen with the surface, before disabled names are removed. */
+  stableCandidates: ReadonlySet<string> | undefined
   /** `alwaysVisible` the cached stable surface was derived from. */
   patterns: readonly string[]
+  /** `disabledTools` the cached catalog and restriction were derived from. */
+  disabled: readonly string[]
+  /** Disabled names that are safely hidden: fixed and agent-scope names are excluded. */
+  disabledNames: ReadonlySet<string>
   catalogDirty: boolean
   restored: boolean
   readonly guidance: Map<string, string>
@@ -72,7 +78,10 @@ export function ensureState(runtime: Runtime, agent: Agent): AgentState {
     restrictableNames: new Set(),
     eagerNames: new Set(),
     stableNames: undefined,
+    stableCandidates: undefined,
     patterns: [...runtime.config.alwaysVisible],
+    disabled: [...runtime.config.disabledTools],
+    disabledNames: new Set(),
     catalogDirty: true,
     restored: false,
     guidance: new Map(),

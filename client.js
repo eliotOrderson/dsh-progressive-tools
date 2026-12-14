@@ -13,9 +13,10 @@ window.__ModuleLoader__.load({
 
     const zh = {
       title: '工具',
-      description: '打开开关即默认直接出现在工具面；关闭后交给按需目录，由模型用 tool_search 发现、经 tool_dispatch 调用。保存会写入 profile 配置并立即生效，无需重启插件。',
+      description: '每个工具有三种状态：已启用直接出现在工具面；未启用交给按需目录，由模型用 tool_search 发现、经 tool_dispatch 调用；已禁用则模型完全看不到、搜不到、也调不到。保存会写入 profile 配置并立即生效，无需重启插件。',
       enabled: '已启用（{count}）',
       pending: '未启用（{count}）',
+      disabled: '已禁用（{count}）',
       builtinTools: 'DSH 内置',
       pluginTools: '插件',
       groupFiles: '文件与目录',
@@ -42,24 +43,34 @@ window.__ModuleLoader__.load({
       unavailable: '无法读取工具列表：{reason}',
       retry: '重试',
       fixed: '固定',
+      fixedPlugin: '插件固定',
+      fixedAgentScope: 'agent 作用域',
       fixedHint: '始终可用：插件自身工具或 agent 作用域注册的工具。',
-      toggleLabel: '切换 {name}',
+      fixedPluginHint: '本插件的发现或分发工具，始终可用，不能禁用。',
+      fixedAgentScopeHint: '注册在 agent 自身作用域，宿主无法隐藏；禁用不能保证模型看不到它。',
+      stateEnabled: '启用',
+      statePending: '未启用',
+      stateDisabled: '禁用',
+      stateLabel: '设置 {name} 的状态',
+      disableHint: '禁用后模型不会看到、搜索到或调用这个工具。',
       emptyEnabled: '当前没有已启用的工具。',
       emptyPending: '所有工具都已启用。',
-      summary: '选择哪些工具默认留在工具面上。',
-      total: '共 {count} 个工具。关闭不会删除工具：按需目录仍可发现并调用它。',
+      emptyDisabled: '当前没有已禁用的工具。',
+      summary: '选择每个工具在工具面上的状态。',
+      total: '共 {count} 个工具。未启用仍可通过按需目录发现和调用；已禁用不会出现在请求、搜索或分发里。',
       saving: '正在保存…',
       timeout: '保存结果未确认（超过 {seconds} 秒）。请重新读取后再试。',
       saved: '已保存',
       refresh: '重新读取',
-      autoload: 'autoloadMaxTools 已开启：剩余工具也已直接可用，开关暂不生效。',
+      autoload: 'autoloadMaxTools 已开启：除已禁用外的剩余工具都已直接可用，状态开关暂不生效。',
     }
 
     const en = {
       title: 'Tools',
-      description: 'A tool that is on stays on the default surface. Turning it off hands it to the on-demand catalog, where the model finds it with tool_search and calls it through tool_dispatch. Saving writes the profile configuration and applies it without restarting the plugin.',
+      description: 'Each tool has three states: enabled stays on the default surface; not enabled hands it to the on-demand catalog, where the model finds it with tool_search and calls it through tool_dispatch; disabled removes it from every model-facing path. Saving writes the profile configuration and applies it without restarting the plugin.',
       enabled: 'Enabled ({count})',
       pending: 'Not enabled ({count})',
+      disabled: 'Disabled ({count})',
       builtinTools: 'DSH built-in',
       pluginTools: 'Plugins',
       groupFiles: 'Files & directories',
@@ -86,17 +97,26 @@ window.__ModuleLoader__.load({
       unavailable: 'The tool list is unavailable: {reason}',
       retry: 'Retry',
       fixed: 'Fixed',
+      fixedPlugin: 'Plugin-fixed',
+      fixedAgentScope: 'Agent scope',
       fixedHint: 'Always available: a plugin tool or an agent-scope registration.',
-      toggleLabel: 'Toggle {name}',
+      fixedPluginHint: 'A discovery or dispatch tool of this plugin. It stays available and cannot be disabled.',
+      fixedAgentScopeHint: 'Registered in the agent\'s own scope. The host cannot hide it, so disabling would not keep it out of the model request.',
+      stateEnabled: 'Enabled',
+      statePending: 'Not enabled',
+      stateDisabled: 'Disabled',
+      stateLabel: 'Set the state of {name}',
+      disableHint: 'Disabled hides the tool from the model request, search, and dispatch.',
       emptyEnabled: 'No tools are enabled.',
       emptyPending: 'Every tool is enabled.',
-      summary: 'Choose which tools stay on the default surface.',
-      total: 'Tool count: {count}. Turning a tool off keeps it reachable: discovery and dispatch still reach it.',
+      emptyDisabled: 'No tools are disabled.',
+      summary: 'Choose the state of each tool on the surface.',
+      total: 'Tool count: {count}. Not enabled remains discoverable and dispatchable; disabled is absent from requests, search, and dispatch.',
       saving: 'Saving…',
       timeout: 'The save was not confirmed within {seconds}s. Reload and try again.',
       saved: 'Saved',
       refresh: 'Reload',
-      autoload: 'autoloadMaxTools is on: the remaining tools are already directly available, so the switches have no effect.',
+      autoload: 'autoloadMaxTools is on: every tool that is not disabled is directly available, and the state controls have no effect.',
     }
 
     const CLASSES = {
@@ -166,12 +186,11 @@ window.__ModuleLoader__.load({
     .dpt-row-name{display:flex;align-items:center;gap:6px;font-weight:500;overflow-wrap:anywhere}
     .dpt-row-meta{color:var(--dsw-alias-label-caption,inherit);font-size:12px;line-height:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
     .dpt-chip{display:inline-flex;align-items:center;flex:0 0 auto;height:18px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:400;line-height:16px;color:var(--dsw-alias-label-secondary,inherit);background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12))}
-    .dpt-switch{box-sizing:border-box;position:relative;flex:0 0 auto;width:36px;height:20px;padding:2px;border:0;border-radius:10px;background:var(--dsw-alias-border-l3,rgba(127,127,127,.4));cursor:pointer}
-    .dpt-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary,#4d6bfe)}
-    .dpt-switch:disabled{cursor:default;opacity:.5}
-    .dpt-switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:2px}
-    .dpt-switch-thumb{display:block;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-label-primary-foreground,#fff);transition:transform .12s ease}
-    .dpt-switch[aria-checked=true] .dpt-switch-thumb{transform:translate(16px)}
+    .dpt-state{appearance:none;border:0;border-radius:10px;min-width:44px;height:22px;padding:0 8px;background:0 0;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:11px;line-height:22px;white-space:nowrap;cursor:pointer}
+    .dpt-states{display:inline-flex;flex:0 0 auto;align-items:center;gap:2px;padding:2px;border:.5px solid var(--dsw-alias-border-l4,rgba(127,127,127,.25));border-radius:12px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12))}
+    .dpt-state[aria-checked=true]{background:var(--dsw-alias-brand-primary,#4d6bfe);color:var(--dsw-alias-label-primary-foreground,#fff)}
+    .dpt-state:disabled{cursor:default;opacity:.5}
+    .dpt-state:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:2px}
     .dpt-retry{justify-self:start;display:inline-flex;align-items:center;height:28px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4,rgba(127,127,127,.3));border-radius:8px;color:var(--dsw-alias-label-primary,inherit);background:0 0;font:inherit;font-size:12px;cursor:pointer}
     .dpt-retry:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
     .dpt-footnote{margin:0;color:var(--dsw-alias-label-caption,inherit);font-size:12px;line-height:18px}
@@ -187,10 +206,11 @@ window.__ModuleLoader__.load({
       return patterns.some(pattern => wildcard(pattern).test(name))
     }
 
-    /** The names the page currently shows as on or off, from its live list. */
-    function surfaceNames(tools, patterns, autoload) {
+    /** The names the page currently shows as enabled, from its live lists. */
+    function surfaceNames(tools, patterns, autoload, disabled) {
       const set = new Set()
       for (const tool of tools) {
+        if (!tool.fixed && disabled.has(tool.name)) continue
         if (tool.fixed || autoload === true || matches(tool.name, patterns)) set.add(tool.name)
       }
       return set
@@ -202,13 +222,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Rewrite the visibility patterns for one toggle while keeping the ones the
-     * user never contradicted. A pattern survives only if every tool it covers
-     * stays enabled; otherwise the remaining matches become exact names.
+     * Apply one tri-state change and rewrite the visibility patterns while keeping
+     * the ones the user never contradicted. A pattern survives only if every tool
+     * it covers is still enabled; otherwise the remaining matches become exact
+     * names. Disabled names are never matched, so a covering wildcard cannot bring
+     * one back.
      */
-    function nextPatterns(tools, patterns, autoload, name, enabled) {
-      const currently = surfaceNames(tools, patterns, autoload)
-      if (enabled) currently.add(name)
+    function nextSurface(tools, patterns, disabled, autoload, name, state) {
+      const target = tools.find(tool => tool.name === name)
+      if (target === undefined || target.fixed) {
+        return { visible: [...patterns], disabled: [...disabled] }
+      }
+      const nextDisabled = new Set(disabled)
+      if (state === 'disabled') nextDisabled.add(name)
+      else nextDisabled.delete(name)
+      const currently = surfaceNames(tools, patterns, autoload, nextDisabled)
+      if (state === 'enabled') currently.add(name)
       else currently.delete(name)
       const kept = []
       for (const pattern of patterns) {
@@ -220,7 +249,7 @@ window.__ModuleLoader__.load({
         if (matches(tool.name, kept)) continue
         kept.push(tool.name)
       }
-      return kept
+      return { visible: kept, disabled: [...nextDisabled].sort() }
     }
 
     function withTimeout(promise, ms) {
@@ -519,33 +548,77 @@ window.__ModuleLoader__.load({
         expanded ? h('div', { id, className: CLASSES.groupBody }, rows) : null)
     }
 
-    function ToolSwitch({ checked, disabled, label, hint, onChange }) {
-      return h('button', {
-        'type': 'button',
-        'role': 'switch',
-        'aria-checked': checked,
+    const TOOL_STATES = [
+      ['enabled', 'stateEnabled'],
+      ['pending', 'statePending'],
+      ['disabled', 'stateDisabled'],
+    ]
+
+    function ToolStateControl({ name, state, disabled, label, hint, t, onChange }) {
+      const current = TOOL_STATES.findIndex(([value]) => value === state)
+      function onKeyDown(event) {
+        let offset
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') offset = 1
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') offset = -1
+        else if (event.key === 'Home') offset = -current
+        else if (event.key === 'End') offset = TOOL_STATES.length - 1 - current
+        else return
+        event.preventDefault()
+        const index = (current + offset + TOOL_STATES.length) % TOOL_STATES.length
+        const [value] = TOOL_STATES[index]
+        if (value !== state) onChange(value)
+        const target = event.currentTarget?.parentElement?.querySelector?.(`[data-state="${value}"]`)
+        target?.focus?.()
+      }
+      return h('div', {
+        className: 'dpt-states',
+        role: 'radiogroup',
         'aria-label': label,
-        'className': 'dpt-switch',
-        'disabled': disabled,
-        'title': hint,
-        'onClick': () => onChange(!checked),
-      }, h('span', { className: 'dpt-switch-thumb' }))
+        'data-tool': name,
+        title: hint,
+      }, TOOL_STATES.map(([value, key]) => h('button', {
+        key: value,
+        type: 'button',
+        role: 'radio',
+        'aria-checked': state === value,
+        'aria-label': `${label}: ${t(key)}`,
+        className: 'dpt-state',
+        'data-state': value,
+        tabIndex: state === value ? 0 : -1,
+        disabled,
+        onClick: () => { if (state !== value) onChange(value) },
+        onKeyDown,
+      }, t(key))))
     }
 
-    function ToolRow({ tool, enabled, busy, t, onToggle, autoload }) {
+    function fixedLabel(tool, t) {
+      if (tool.fixedReason === 'plugin') return t('fixedPlugin')
+      if (tool.fixedReason === 'agent-scope') return t('fixedAgentScope')
+      return t('fixed')
+    }
+
+    function fixedHint(tool, t) {
+      if (tool.fixedReason === 'plugin') return t('fixedPluginHint')
+      if (tool.fixedReason === 'agent-scope') return t('fixedAgentScopeHint')
+      return t('fixedHint')
+    }
+
+    function ToolRow({ tool, state, busy, t, onState, autoload }) {
       const description = typeof tool.description === 'string' ? tool.description : ''
       return h('li', { className: CLASSES.row },
         h('span', { className: CLASSES.rowText },
           h('span', { className: CLASSES.rowName },
             tool.name,
-            tool.fixed ? h('span', { className: CLASSES.chip }, t('fixed')) : null),
+            tool.fixed ? h('span', { className: CLASSES.chip }, fixedLabel(tool, t)) : null),
           description === '' ? null : h('span', { className: CLASSES.rowMeta, title: description }, description)),
-        h(ToolSwitch, {
-          checked: enabled,
+        h(ToolStateControl, {
+          name: tool.name,
+          state,
           disabled: busy || tool.fixed || autoload === true,
-          hint: tool.fixed ? t('fixedHint') : undefined,
-          label: t('toggleLabel', { name: tool.name }),
-          onChange: next => onToggle(tool, next),
+          label: t('stateLabel', { name: tool.name }),
+          hint: tool.fixed ? fixedHint(tool, t) : t('disableHint'),
+          t,
+          onChange: next => onState(tool, next),
         }))
     }
 
@@ -555,7 +628,7 @@ window.__ModuleLoader__.load({
      * the promise — decides whether the write landed.
      */
     async function pollSave(options) {
-      const { alive, loadCatalog, saveTools, updated, onCatalog, onPatterns } = options
+      const { alive, loadCatalog, saveTools, updated, onCatalog, onPatterns, onDisabled } = options
       let outcome = null
       Promise.resolve()
         .then(() => saveTools(updated))
@@ -566,6 +639,7 @@ window.__ModuleLoader__.load({
         if (outcome !== null && outcome.ok) {
           const result = outcome.result
           if (result && Array.isArray(result.patterns)) onPatterns(result.patterns)
+          if (result && Array.isArray(result.disabled)) onDisabled(result.disabled)
           return { settled: true, saved: true }
         }
         let current = null
@@ -573,11 +647,16 @@ window.__ModuleLoader__.load({
         if (!alive.current) return { settled: false }
         if (current !== null) {
           onCatalog(current)
-          if (sameList(current.patterns, updated)) return { settled: true, saved: true }
+          const currentDisabled = Array.isArray(current.disabled) ? current.disabled : []
+          if (sameList(current.patterns, updated.visible)
+            && sameList(currentDisabled, updated.disabled)) {
+            return { settled: true, saved: true }
+          }
           if (outcome !== null) {
             if (outcome.ok) {
               const result = outcome.result
               if (result && Array.isArray(result.patterns)) onPatterns(result.patterns)
+              if (result && Array.isArray(result.disabled)) onDisabled(result.disabled)
               return { settled: true, saved: true }
             }
             return { settled: true, saved: false, outcome }
@@ -591,13 +670,14 @@ window.__ModuleLoader__.load({
     function ConfigurationPage(props) {
       const { view, loadCatalog, saveTools, t } = props
       const [patterns, setPatterns] = useState(null)
+      const [disabled, setDisabled] = useState(null)
       const [catalog, setCatalog] = useState(null)
       const [failure, setFailure] = useState('')
       const [busy, setBusy] = useState(false)
       const [status, setStatus] = useState('idle')
       const [loading, setLoading] = useState(true)
       const [attempt, setAttempt] = useState(0)
-      const [expanded, setExpanded] = useState({ enabled: true, pending: true })
+      const [expanded, setExpanded] = useState({ enabled: true, pending: true, disabled: true })
       const [expandedGroups, setExpandedGroups] = useState({})
       const alive = useRef(true)
       const touched = useRef(false)
@@ -621,7 +701,10 @@ window.__ModuleLoader__.load({
             if (cancelled) return
             setCatalog(next)
             setFailure('')
-            if (!touched.current) setPatterns([...next.patterns])
+            if (!touched.current) {
+              setPatterns([...next.patterns])
+              setDisabled(Array.isArray(next.disabled) ? [...next.disabled] : [])
+            }
           })
           .catch((problem) => {
             if (!cancelled) setFailure(t('unavailable', { reason: messageOf(problem) }))
@@ -633,19 +716,25 @@ window.__ModuleLoader__.load({
       }, [loadCatalog, attempt])
 
       const effective = useMemo(() => patterns ?? [], [patterns])
+      const effectiveDisabled = useMemo(() => new Set(disabled ?? []), [disabled])
       const visible = useMemo(() => {
         if (catalog === null) return new Set()
-        // Once the page has a pattern list, it is the authority: the catalog's
+        // Once the page has both lists, they are the authority: the catalog's
         // per-tool flags are a load-time snapshot and go stale after a save.
-        if (patterns === null) {
+        if (patterns === null || disabled === null) {
           return new Set(catalog.tools.filter(tool => tool.fixed || tool.enabled).map(tool => tool.name))
         }
-        return surfaceNames(catalog.tools, patterns, catalog.autoload === true)
-      }, [catalog, patterns])
+        return surfaceNames(catalog.tools, patterns, catalog.autoload === true, effectiveDisabled)
+      }, [catalog, patterns, disabled, effectiveDisabled])
       const byFixedThenName = (left, right) =>
         Number(right.fixed) - Number(left.fixed) || left.name.localeCompare(right.name)
       const active = catalog === null ? [] : catalog.tools.filter(tool => visible.has(tool.name)).sort(byFixedThenName)
-      const pending = catalog === null ? [] : catalog.tools.filter(tool => !visible.has(tool.name)).sort(byFixedThenName)
+      const disabledTools = catalog === null
+        ? []
+        : catalog.tools.filter(tool => !tool.fixed && effectiveDisabled.has(tool.name))
+      const pending = catalog === null
+        ? []
+        : catalog.tools.filter(tool => !visible.has(tool.name) && !effectiveDisabled.has(tool.name)).sort(byFixedThenName)
       const pendingGroups = catalog === null ? { builtin: [], plugins: [] } : classifyTools(pending)
 
       function toggleSection(section) {
@@ -670,12 +759,20 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function toggle(tool, next) {
-        if (busy || catalog === null || patterns === null) return
-        const updated = nextPatterns(catalog.tools, effective, catalog.autoload === true, tool.name, next)
-        const previous = effective
+      async function setToolState(tool, next) {
+        if (busy || catalog === null || patterns === null || disabled === null) return
+        const updated = nextSurface(
+          catalog.tools,
+          effective,
+          disabled,
+          catalog.autoload === true,
+          tool.name,
+          next,
+        )
+        const previous = { patterns: effective, disabled: [...disabled] }
         touched.current = true
-        setPatterns(updated)
+        setPatterns(updated.visible)
+        setDisabled(updated.disabled)
         setBusy(true)
         setStatus('saving')
         setFailure('')
@@ -686,11 +783,13 @@ window.__ModuleLoader__.load({
           updated,
           onCatalog: setCatalog,
           onPatterns: setPatterns,
+          onDisabled: setDisabled,
         })
         if (!result.settled) return
         if (result.saved) setStatus('saved')
         else {
-          setPatterns(previous)
+          setPatterns(previous.patterns)
+          setDisabled(previous.disabled)
           setStatus('idle')
           setFailure(result.outcome !== null && !result.outcome.ok
             ? messageOf(result.outcome.problem)
@@ -708,8 +807,10 @@ window.__ModuleLoader__.load({
           t,
           busy,
           autoload: catalog.autoload === true,
-          enabled: visible.has(tool.name),
-          onToggle: toggle,
+          state: effectiveDisabled.has(tool.name)
+            ? 'disabled'
+            : visible.has(tool.name) ? 'enabled' : 'pending',
+          onState: setToolState,
         })))
       }
 
@@ -743,6 +844,10 @@ window.__ModuleLoader__.load({
                 ...groupProps(key, `dpt-group-plugin-${group.id}`, title, group),
               })
             })))
+      const disabledTitle = t('disabled', { count: String(disabledTools.length) })
+      const disabledBody = disabledTools.length === 0
+        ? h('p', { className: CLASSES.help }, t('emptyDisabled'))
+        : renderRows(disabledTools)
 
       return h('section', { className: CLASSES.root },
         h('header', { className: CLASSES.header },
@@ -789,6 +894,14 @@ window.__ModuleLoader__.load({
             toggleLabel: expanded.pending ? t('collapseSection', { section: pendingTitle }) : t('expandSection', { section: pendingTitle }),
             onToggle: () => toggleSection('pending'),
             body: pendingBody,
+          }),
+          h(ToolSection, {
+            id: 'dpt-disabled-tools',
+            title: disabledTitle,
+            expanded: expanded.disabled,
+            toggleLabel: expanded.disabled ? t('collapseSection', { section: disabledTitle }) : t('expandSection', { section: disabledTitle }),
+            onToggle: () => toggleSection('disabled'),
+            body: disabledBody,
           })),
         catalog !== null ? h('p', { className: CLASSES.footnote }, t('total', { count: String(catalog.tools.length) })) : null)
     }
@@ -800,7 +913,10 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-progressive-tools: dictionaries')
       const t = ctx.locale.bind(NS)
       const loadCatalog = () => loadTools(ctx)
-      const saveTools = patterns => callRemote(ctx, 'setVisible', { patterns })
+      const saveTools = updated => callRemote(ctx, 'setTools', {
+        visible: updated.visible,
+        disabled: updated.disabled,
+      })
       ctx.slots.inject(SLOT, () => ctx.slots.register({
         name: SLOT,
         key: PACKAGE,

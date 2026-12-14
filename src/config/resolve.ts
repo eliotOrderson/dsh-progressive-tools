@@ -15,6 +15,7 @@ import {
   DEFAULT_CAPABILITY_SUMMARY_CHARACTERS,
   DEFAULT_CHARACTERS_PER_TOKEN,
   DEFAULT_DEFER_TOOL_GUIDANCE,
+  DEFAULT_DISABLED_TOOLS,
   DEFAULT_DISPATCH_TOOL_NAME,
   DEFAULT_FAMILY_DISCOVERY,
   DEFAULT_GROUPS,
@@ -43,6 +44,20 @@ export function nonEmpty(value: string, path: string): string {
   return trimmed
 }
 
+/** Validate and de-duplicate the exact disabled names while keeping input order. */
+export function resolveDisabledTools(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return DEFAULT_DISABLED_TOOLS
+  const names = value.map((name, index) => {
+    const resolved = nonEmpty(name, `disabledTools[${index}]`)
+    if (resolved.includes('*')) {
+      throw new Error(`disabledTools[${index}] must be an exact tool name; wildcards are not supported`)
+    }
+    return resolved
+  })
+  // The Code Mode transport is not a selectable tool.
+  return [...new Set(names)].filter(name => name !== 'run_code')
+}
+
 function integer(value: number, path: string, minimum: number): number {
   if (!Number.isSafeInteger(value) || value < minimum) {
     throw new Error(`${path} must be a safe integer greater than or equal to ${minimum}`)
@@ -63,6 +78,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
   if (toolName === dispatchToolName) throw new Error('toolName and dispatchToolName must differ')
   const alwaysVisible = visiblePatterns(config)
     .map((pattern, index) => nonEmpty(pattern, `alwaysVisible[${index}]`))
+  const disabledTools = resolveDisabledTools(liveValue(config.disabledTools))
   const groups = (config.groups ?? DEFAULT_GROUPS).map((group, index): ToolGroupConfig => {
     const description = group.description?.trim()
     return {
@@ -113,6 +129,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     toolName,
     dispatchToolName,
     alwaysVisible,
+    disabledTools,
     groups,
     skillBindings,
     maxResults,

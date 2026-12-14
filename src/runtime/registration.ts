@@ -67,7 +67,7 @@ function registerStableTools(runtime: Runtime): void {
 
   ctx.tools.register(defineTool({
     name: config.dispatchToolName,
-    description: `Execute one deferred tool after ${config.toolName} discovery exposed its name: an exact match, a family member, a Skill binding, or a status listing that grants dispatch. The target name goes in the top-level "tool" field and the target's parameters go in "arguments", for example {"tool":"browser_open","arguments":{"url":"https://example.com"}}. Omit "arguments" when the target takes no parameters. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
+    description: `Execute one deferred tool after ${config.toolName} discovery exposed its name: an exact match, a family member, a Skill binding, or a status listing that grants dispatch. The target name goes in the top-level "tool" field and the target's parameters go in "arguments", for example {"tool":"example_tool","arguments":{"key":"value"}}. Omit "arguments" when the target takes no parameters. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
     parameters: {
       tool: {
         type: 'string',
@@ -129,6 +129,9 @@ function registerStableTools(runtime: Runtime): void {
     // Prepare lazily so calls arriving before the first assembly or
     // agent/created event are still classified against the deferred catalog.
     const state = prepareStableState(runtime, agent)
+    if (state.disabledNames.has(execution.name)) {
+      return `tool ${JSON.stringify(execution.name)} is not available`
+    }
     if (execution.parent !== undefined && runtime.authorizedProxyParents.has(execution.parent)) {
       runtime.authorizedProxyParents.add(execution.token)
       return undefined

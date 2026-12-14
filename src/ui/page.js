@@ -1,13 +1,14 @@
 function ConfigurationPage(props) {
   const { view, loadCatalog, saveTools, t } = props
   const [patterns, setPatterns] = useState(null)
+  const [disabled, setDisabled] = useState(null)
   const [catalog, setCatalog] = useState(null)
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('idle')
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
-  const [expanded, setExpanded] = useState({ enabled: true, pending: true })
+  const [expanded, setExpanded] = useState({ enabled: true, pending: true, disabled: true })
   const [expandedGroups, setExpandedGroups] = useState({})
   const alive = useRef(true)
   const touched = useRef(false)
@@ -31,7 +32,10 @@ function ConfigurationPage(props) {
         if (cancelled) return
         setCatalog(next)
         setFailure('')
-        if (!touched.current) setPatterns([...next.patterns])
+        if (!touched.current) {
+          setPatterns([...next.patterns])
+          setDisabled(Array.isArray(next.disabled) ? [...next.disabled] : [])
+        }
       })
       .catch((problem) => {
         if (!cancelled) setFailure(t('unavailable', { reason: messageOf(problem) }))
@@ -43,19 +47,25 @@ function ConfigurationPage(props) {
   }, [loadCatalog, attempt])
 
   const effective = useMemo(() => patterns ?? [], [patterns])
+  const effectiveDisabled = useMemo(() => new Set(disabled ?? []), [disabled])
   const visible = useMemo(() => {
     if (catalog === null) return new Set()
-    // Once the page has a pattern list, it is the authority: the catalog's
+    // Once the page has both lists, they are the authority: the catalog's
     // per-tool flags are a load-time snapshot and go stale after a save.
-    if (patterns === null) {
+    if (patterns === null || disabled === null) {
       return new Set(catalog.tools.filter(tool => tool.fixed || tool.enabled).map(tool => tool.name))
     }
-    return surfaceNames(catalog.tools, patterns, catalog.autoload === true)
-  }, [catalog, patterns])
+    return surfaceNames(catalog.tools, patterns, catalog.autoload === true, effectiveDisabled)
+  }, [catalog, patterns, disabled, effectiveDisabled])
   const byFixedThenName = (left, right) =>
     Number(right.fixed) - Number(left.fixed) || left.name.localeCompare(right.name)
   const active = catalog === null ? [] : catalog.tools.filter(tool => visible.has(tool.name)).sort(byFixedThenName)
-  const pending = catalog === null ? [] : catalog.tools.filter(tool => !visible.has(tool.name)).sort(byFixedThenName)
+  const disabledTools = catalog === null
+    ? []
+    : catalog.tools.filter(tool => !tool.fixed && effectiveDisabled.has(tool.name))
+  const pending = catalog === null
+    ? []
+    : catalog.tools.filter(tool => !visible.has(tool.name) && !effectiveDisabled.has(tool.name)).sort(byFixedThenName)
   const pendingGroups = catalog === null ? { builtin: [], plugins: [] } : classifyTools(pending)
 
   function toggleSection(section) {
@@ -80,12 +90,20 @@ function ConfigurationPage(props) {
     }
   }
 
-  async function toggle(tool, next) {
-    if (busy || catalog === null || patterns === null) return
-    const updated = nextPatterns(catalog.tools, effective, catalog.autoload === true, tool.name, next)
-    const previous = effective
+  async function setToolState(tool, next) {
+    if (busy || catalog === null || patterns === null || disabled === null) return
+    const updated = nextSurface(
+      catalog.tools,
+      effective,
+      disabled,
+      catalog.autoload === true,
+      tool.name,
+      next,
+    )
+    const previous = { patterns: effective, disabled: [...disabled] }
     touched.current = true
-    setPatterns(updated)
+    setPatterns(updated.visible)
+    setDisabled(updated.disabled)
     setBusy(true)
     setStatus('saving')
     setFailure('')
@@ -96,11 +114,13 @@ function ConfigurationPage(props) {
       updated,
       onCatalog: setCatalog,
       onPatterns: setPatterns,
+      onDisabled: setDisabled,
     })
     if (!result.settled) return
     if (result.saved) setStatus('saved')
     else {
-      setPatterns(previous)
+      setPatterns(previous.patterns)
+      setDisabled(previous.disabled)
       setStatus('idle')
       setFailure(result.outcome !== null && !result.outcome.ok
         ? messageOf(result.outcome.problem)
@@ -118,8 +138,10 @@ function ConfigurationPage(props) {
       t,
       busy,
       autoload: catalog.autoload === true,
-      enabled: visible.has(tool.name),
-      onToggle: toggle,
+      state: effectiveDisabled.has(tool.name)
+        ? 'disabled'
+        : visible.has(tool.name) ? 'enabled' : 'pending',
+      onState: setToolState,
     })))
   }
 
@@ -153,6 +175,10 @@ function ConfigurationPage(props) {
             ...groupProps(key, `dpt-group-plugin-${group.id}`, title, group),
           })
         })))
+  const disabledTitle = t('disabled', { count: String(disabledTools.length) })
+  const disabledBody = disabledTools.length === 0
+    ? h('p', { className: CLASSES.help }, t('emptyDisabled'))
+    : renderRows(disabledTools)
 
   return h('section', { className: CLASSES.root },
     h('header', { className: CLASSES.header },
@@ -199,6 +225,14 @@ function ConfigurationPage(props) {
         toggleLabel: expanded.pending ? t('collapseSection', { section: pendingTitle }) : t('expandSection', { section: pendingTitle }),
         onToggle: () => toggleSection('pending'),
         body: pendingBody,
+      }),
+      h(ToolSection, {
+        id: 'dpt-disabled-tools',
+        title: disabledTitle,
+        expanded: expanded.disabled,
+        toggleLabel: expanded.disabled ? t('collapseSection', { section: disabledTitle }) : t('expandSection', { section: disabledTitle }),
+        onToggle: () => toggleSection('disabled'),
+        body: disabledBody,
       })),
     catalog !== null ? h('p', { className: CLASSES.footnote }, t('total', { count: String(catalog.tools.length) })) : null)
 }

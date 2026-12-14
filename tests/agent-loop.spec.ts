@@ -140,7 +140,7 @@ describe('AgentLoop request integration', () => {
 
     expect(requests).toHaveLength(3)
     expect(JSON.stringify(requests[2]?.tools)).toBe(JSON.stringify(requests[0]?.tools))
-    expect(systemOf(requests[2])).toBe(systemOf(requests[0]))
+    expect(systemOf(requests[2])).toBe(systemOf(requests[1]))
   })
 
   it('applies a volatile surface change on the next request without a reload', async () => {
@@ -209,6 +209,218 @@ describe('AgentLoop request integration', () => {
       'tool_dispatch',
       'tool_search',
     ])
+  })
+
+  it('applies a volatile disabled-tool change without changing the tool prefix', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeExecutor)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjection)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LlmRuntime)
+    for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
+      ctx.tools.register(fixtureTool(name))
+    }
+    let live: object | undefined
+    await ctx.plugin({
+      ...ProgressiveTools,
+      apply(inner: Context, config: never) {
+        live = Reflect.get(config as object, 'disabledTools') as object
+        return ProgressiveTools.apply(inner, config)
+      },
+    }, {
+      groups: [
+        { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
+        { id: 'database', include: ['db_*'], description: 'Database tools' },
+      ],
+    })
+    await ctx.plugin(AgentLoop, { agents: [] })
+
+    const requests: GenerateOptions[] = []
+    ctx.on('llm/stream', (options) => {
+      requests.push(options)
+      return oneStopResponse()
+    })
+
+    const agent = await ctx.agentLoop.create(SessionId('request-disabled'), {
+      provider: 'fixture',
+      model: 'fixture',
+    })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'open a page' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+
+    const before = await executeOne(ctx, {
+      signal,
+      callId: ToolCallId('disabled-before'),
+      name: 'tool_search',
+      arguments: { query: 'browser_open' },
+      agent,
+    })
+    expect(searchMatches(before)).toContain('browser_open')
+
+    if (live === undefined) throw new Error('volatile disabled config reference missing')
+    writeVolatile(live, ['browser_open'])
+
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'continue' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+
+    expect(requests).toHaveLength(2)
+    expect(JSON.stringify(requests[1]?.tools)).toBe(JSON.stringify(requests[0]?.tools))
+    expect(systemOf(requests[1])).toBe(systemOf(requests[0]))
+
+    const after = await executeOne(ctx, {
+      signal,
+      callId: ToolCallId('disabled-after'),
+      name: 'tool_search',
+      arguments: { query: 'browser_open' },
+      agent,
+    })
+    expect(searchMatches(after)).toEqual([])
+
+    const dispatched = await executeOne(ctx, {
+      signal,
+      callId: ToolCallId('disabled-dispatch'),
+      name: 'tool_dispatch',
+      arguments: { tool: 'browser_open', arguments: {} },
+      agent,
+    })
+    expect(dispatched.isError).toBe(true)
+  })
+
+  it('restores a stable tool when it leaves the disabled list', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeExecutor)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjection)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LlmRuntime)
+    ctx.tools.register(fixtureTool('browser_open'))
+    let live: object | undefined
+    await ctx.plugin({
+      ...ProgressiveTools,
+      apply(inner: Context, config: never) {
+        live = Reflect.get(config as object, 'disabledTools') as object
+        return ProgressiveTools.apply(inner, config)
+      },
+    }, {
+      alwaysVisible: ['browser_open'],
+      groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
+    })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    const requests: GenerateOptions[] = []
+    ctx.on('llm/stream', (options) => {
+      requests.push(options)
+      return oneStopResponse()
+    })
+
+    const agent = await ctx.agentLoop.create(SessionId('disabled-stable-restore'), {
+      provider: 'fixture',
+      model: 'fixture',
+    })
+    const ask = async (text: string): Promise<void> => {
+      agent.followup(createUserMessage({
+        content: [{ type: 'text', text }],
+        source: { kind: 'user' },
+      }))
+      await agent.whenIdle()
+    }
+    const toolNames = (index: number): string[] => requests[index]?.tools?.map(tool => tool.name).sort() ?? []
+
+    await ask('open')
+    expect(toolNames(0)).toContain('browser_open')
+    if (live === undefined) throw new Error('volatile disabled config reference missing')
+    writeVolatile(live, ['browser_open'])
+    await ask('continue')
+    expect(toolNames(1)).not.toContain('browser_open')
+    writeVolatile(live, [])
+    await ask('continue again')
+    expect(toolNames(2)).toContain('browser_open')
+  })
+
+  it('does not promote late registrations after a disabled-only change', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeExecutor)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjection)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LlmRuntime)
+    for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
+      ctx.tools.register(fixtureTool(name))
+    }
+    let live: object | undefined
+    await ctx.plugin({
+      ...ProgressiveTools,
+      apply(inner: Context, config: never) {
+        live = Reflect.get(config as object, 'disabledTools') as object
+        return ProgressiveTools.apply(inner, config)
+      },
+    }, {
+      alwaysVisible: ['late_*'],
+      groups: [
+        { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
+        { id: 'database', include: ['db_*'], description: 'Database tools' },
+        { id: 'late', include: ['late_*'], description: 'Late tools' },
+      ],
+    })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    const requests: GenerateOptions[] = []
+    ctx.on('llm/stream', (options) => {
+      requests.push(options)
+      return oneStopResponse()
+    })
+
+    const agent = await ctx.agentLoop.create(SessionId('disabled-frozen-surface'), {
+      provider: 'fixture',
+      model: 'fixture',
+    })
+    const ask = async (text: string): Promise<void> => {
+      agent.followup(createUserMessage({
+        content: [{ type: 'text', text }],
+        source: { kind: 'user' },
+      }))
+      await agent.whenIdle()
+    }
+    await ask('hello')
+    const prefix = JSON.stringify(requests[0]?.tools)
+
+    ctx.tools.register(fixtureTool('late_tool'))
+    await ask('continue')
+    expect(requests).toHaveLength(2)
+    expect(JSON.stringify(requests[1]?.tools)).toBe(prefix)
+    const late = await executeOne(ctx, {
+      signal,
+      callId: ToolCallId('disabled-frozen-late'),
+      name: 'tool_search',
+      arguments: { query: 'late tool' },
+      agent,
+    })
+    expect(searchMatches(late)).toContain('late_tool')
+
+    if (live === undefined) throw new Error('volatile disabled config reference missing')
+    writeVolatile(live, ['browser_open'])
+    await ask('continue again')
+    expect(requests).toHaveLength(3)
+    expect(JSON.stringify(requests[2]?.tools)).toBe(prefix)
+    expect(systemOf(requests[2])).toBe(systemOf(requests[1]))
+
+    // An ignored entry (the fixed discovery tool) must not force a surface
+    // rescan either.
+    writeVolatile(live, ['tool_search'])
+    await ask('continue after ignored entry')
+    expect(requests).toHaveLength(4)
+    expect(JSON.stringify(requests[3]?.tools)).toBe(prefix)
   })
 
   it('keeps the deferred catalog after a registry change', async () => {

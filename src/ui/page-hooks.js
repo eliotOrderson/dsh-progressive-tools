@@ -4,7 +4,7 @@
  * the promise — decides whether the write landed.
  */
 async function pollSave(options) {
-  const { alive, loadCatalog, saveTools, updated, onCatalog, onPatterns } = options
+  const { alive, loadCatalog, saveTools, updated, onCatalog, onPatterns, onDisabled } = options
   let outcome = null
   Promise.resolve()
     .then(() => saveTools(updated))
@@ -15,6 +15,7 @@ async function pollSave(options) {
     if (outcome !== null && outcome.ok) {
       const result = outcome.result
       if (result && Array.isArray(result.patterns)) onPatterns(result.patterns)
+      if (result && Array.isArray(result.disabled)) onDisabled(result.disabled)
       return { settled: true, saved: true }
     }
     let current = null
@@ -22,11 +23,16 @@ async function pollSave(options) {
     if (!alive.current) return { settled: false }
     if (current !== null) {
       onCatalog(current)
-      if (sameList(current.patterns, updated)) return { settled: true, saved: true }
+      const currentDisabled = Array.isArray(current.disabled) ? current.disabled : []
+      if (sameList(current.patterns, updated.visible)
+        && sameList(currentDisabled, updated.disabled)) {
+        return { settled: true, saved: true }
+      }
       if (outcome !== null) {
         if (outcome.ok) {
           const result = outcome.result
           if (result && Array.isArray(result.patterns)) onPatterns(result.patterns)
+          if (result && Array.isArray(result.disabled)) onDisabled(result.disabled)
           return { settled: true, saved: true }
         }
         return { settled: true, saved: false, outcome }

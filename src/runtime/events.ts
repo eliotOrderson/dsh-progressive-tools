@@ -39,15 +39,19 @@ export function registerEvents(runtime: Runtime): void {
     const visibleNames = stable
       ? new Set([...state.stableNames ?? [], 'run_code'])
       : new Set(agent.ctx.tools.schemas(agent).map(schema => schema.name))
+    // Fixed and agent-scope names cannot be hidden, so their guidance stays.
+    const disabledNames = state.disabledNames
     const deferredNames = stable
-      ? new Set(state.progressive.catalog.tools.keys())
+      ? new Set([...state.progressive.catalog.tools.keys(), ...disabledNames])
       : new Set<string>()
     const guidance = new Map<string, string>()
     const sections = []
     for (const section of resolved.sections) {
-      const guided = stable && runtime.config.deferToolGuidance
-        ? deferredToolForSection(section.name, deferredNames)
-        : undefined
+      const hidden = deferredToolForSection(section.name, stable ? deferredNames : disabledNames)
+      // A disabled tool must not leave guidance in the prompt even when the
+      // deployment asked to keep deferred guidance visible.
+      if (hidden !== undefined && disabledNames.has(hidden)) continue
+      const guided = stable && runtime.config.deferToolGuidance ? hidden : undefined
       if (guided !== undefined) {
         const previous = guidance.get(guided)
         guidance.set(guided, previous === undefined ? section.text : `${previous}\n\n${section.text}`)

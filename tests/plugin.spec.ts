@@ -31,6 +31,12 @@ function replayNestedSession(session: Session, legacy: boolean): Session {
   })
   return Session.create(session.id, events)
 }
+function writeVolatile(ref: object, value: unknown): void {
+  const key = Object.getOwnPropertySymbols(ref).find(symbol => symbol.description === 'cosmokit.volatile.write')
+  if (key === undefined) throw new Error('volatile write method missing')
+  Reflect.apply(Reflect.get(ref, key) as (value: unknown) => void, ref, [value])
+}
+
 function tool(name: string) {
   return defineTool({
     name,
@@ -47,6 +53,7 @@ function tool(name: string) {
 async function setup(
   session = Session.create(SessionId('progressive-agent')),
   overrides: ProgressiveConfig = {},
+  capture?: (config: ProgressiveConfig) => void,
 ) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt, {})
@@ -55,7 +62,15 @@ async function setup(
   for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
     ctx.tools.register(tool(name))
   }
-  const plugin = ctx.plugin(ProgressiveTools, {
+  const plugin = ctx.plugin(capture === undefined
+    ? ProgressiveTools
+    : {
+        ...ProgressiveTools,
+        apply(inner: Context, config: never) {
+          capture(config as ProgressiveConfig)
+          return ProgressiveTools.apply(inner, config)
+        },
+      }, {
     groups: [
       { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
       { id: 'database', include: ['db_*'], description: 'Database tools' },
@@ -774,6 +789,189 @@ describe('progressive tools plugin', () => {
     expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('db_query')
   })
 
+  it('hides a disabled tool from the request, search, status, dispatch, and direct calls', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      disabledTools: ['browser_open'],
+      statusGrantsDiscovery: true,
+    })
+    const assembled = await assemble(ctx, agent)
+    expect(assembled.tools.map(schema => schema.name)).not.toContain('browser_open')
+
+    const search = await execute(ctx, agent, 'tool_search', { query: 'browser_open' }, 'disabled-search')
+    expect(search.isError).toBe(false)
+    expect(search.isError ? [] : (search.value as { matches: { name: string }[] }).matches).toEqual([])
+
+    const status = await execute(ctx, agent, 'tool_search', { action: 'status' }, 'disabled-status')
+    expect(status.isError).toBe(false)
+    const groups = status.isError
+      ? []
+      : (status.value as { groups: { id: string; tools: string[] }[] }).groups
+    expect(groups.find(group => group.id === 'browser')?.tools).not.toContain('browser_open')
+
+    const dispatched = await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'browser_open',
+      arguments: {},
+    }, 'disabled-dispatch')
+    expect(dispatched.isError).toBe(true)
+    expect(dispatched.isError ? dispatched.error.message : '').toContain('not in the deferred catalog')
+
+    const direct = await execute(ctx, agent, 'browser_open', {}, 'disabled-direct')
+    expect(direct.isError).toBe(true)
+  })
+
+  it('keeps fixed and agent-scope tools available when the list names them', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      disabledTools: ['report', 'tool_search', 'tool_dispatch'],
+    })
+    const assembled = await assemble(ctx, agent)
+    const names = assembled.tools.map(schema => schema.name)
+    expect(names).toContain('report')
+    expect(names).toContain('tool_search')
+    expect(names).toContain('tool_dispatch')
+
+    const direct = await execute(ctx, agent, 'report', {}, 'own-scope-disabled')
+    expect(direct.isError).toBe(false)
+    const search = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'fixed-disabled')
+    expect(search.isError).toBe(false)
+  })
+
+  it('lets disabled beat alwaysVisible and autoload promotion', async () => {
+    const visible = await setup(undefined, {
+      alwaysVisible: ['browser_open'],
+      disabledTools: ['browser_open'],
+    })
+    expect((await assemble(visible.ctx, visible.agent)).tools.map(schema => schema.name))
+      .not.toContain('browser_open')
+
+    const autoload = await setup(undefined, {
+      disabledTools: ['browser_open'],
+      autoloadMaxTools: 5,
+    })
+    const names = (await assemble(autoload.ctx, autoload.agent)).tools.map(schema => schema.name)
+    expect(names).toContain('browser_click')
+    expect(names).toContain('db_query')
+    expect(names).not.toContain('browser_open')
+  })
+
+  it('lets disabled beat a wildcard on the runtime surface', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      alwaysVisible: ['*'],
+      disabledTools: ['browser_open'],
+    })
+    const names = (await assemble(ctx, agent)).tools.map(schema => schema.name)
+    expect(names).toContain('browser_click')
+    expect(names).not.toContain('browser_open')
+  })
+
+  it('removes disabled guidance even when deferred guidance stays visible', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      disabledTools: ['browser_open'],
+      deferToolGuidance: false,
+    })
+    ctx.systemPrompt.section({
+      name: 'tool:browser_open',
+      order: 200,
+      text: 'Open pages with an absolute URL.',
+    })
+    ctx.systemPrompt.section({
+      name: 'tool:db_query',
+      order: 201,
+      text: 'Run read-only SQL.',
+    })
+    const assembled = await assemble(ctx, agent)
+    const names = assembled.sections.map(section => section.name)
+    expect(names).not.toContain('tool:browser_open')
+    expect(names).toContain('tool:db_query')
+  })
+
+  it('drops a disabled family from the capability summary when it has no other members', async () => {
+    const { agent, ctx } = await setup(undefined, { disabledTools: ['db_query'] })
+    const assembled = await assemble(ctx, agent)
+    const capabilities = assembled.sections.find(section => section.name === 'dsh-progressive-tools:capabilities')
+    expect(capabilities?.text).toContain('browser:')
+    expect(capabilities?.text).not.toContain('database:')
+  })
+
+  it('refreshes the capability summary only when a disabled edit changes the family set', async () => {
+    let live: object | undefined
+    const { agent, ctx } = await setup(undefined, {}, config => {
+      live = Reflect.get(config as object, 'disabledTools') as object
+    })
+    const capabilities = async () => (await assemble(ctx, agent)).sections
+      .find(section => section.name === 'dsh-progressive-tools:capabilities')?.text ?? ''
+    expect(await capabilities()).toContain('database:')
+    if (live === undefined) throw new Error('volatile disabled config reference missing')
+    writeVolatile(live, ['db_query'])
+    expect(await capabilities()).not.toContain('database:')
+    writeVolatile(live, [])
+    expect(await capabilities()).toContain('database:')
+  })
+
+  it('removes disabled tool guidance in dynamic mode', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      mode: 'dynamic',
+      disabledTools: ['browser_open'],
+    })
+    ctx.systemPrompt.section({
+      name: 'tool:browser_open',
+      order: 200,
+      text: 'Open pages with an absolute URL.',
+    })
+    ctx.systemPrompt.section({
+      name: 'tool:browser_click',
+      order: 201,
+      text: 'Click a page element.',
+    })
+    const assembled = await assemble(ctx, agent)
+    const names = assembled.sections.map(section => section.name)
+    expect(names).not.toContain('tool:browser_open')
+    expect(names).toContain('tool:browser_click')
+  })
+
+  it('keeps a disabled stable tool out of the Code Mode SDK section', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      alwaysVisible: ['browser_open', 'browser_click'],
+      disabledTools: ['browser_open'],
+    })
+    ctx.systemPrompt.section({
+      name: 'tools:sdk',
+      order: 300,
+      text: '// sdk stub',
+    })
+    const assembled = await assemble(ctx, agent)
+    const sdk = assembled.sections.find(section => section.name === 'tools:sdk')
+    expect(sdk?.text).toContain('tool_search:')
+    expect(sdk?.text).toContain('browser_click:')
+    expect(sdk?.text).not.toContain('browser_open:')
+  })
+
+  it('keeps a disabled tool out of dynamic activation', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      mode: 'dynamic',
+      disabledTools: ['browser_open'],
+    })
+    await preStep(ctx, agent, 1, 1)
+    const search = await execute(ctx, agent, 'tool_search', { query: 'browser' }, 'dynamic-disabled')
+    expect(search.isError).toBe(false)
+    const value = search.isError
+      ? { activeTools: [] as string[] }
+      : search.value as { activeTools: string[] }
+    expect(value.activeTools).toContain('browser_click')
+    expect(value.activeTools).not.toContain('browser_open')
+    const direct = await execute(ctx, agent, 'browser_open', {}, 'dynamic-disabled-direct')
+    expect(direct.isError).toBe(true)
+  })
+
+  it('keeps the discovery tool available in dynamic mode when the list names it', async () => {
+    const { agent, ctx } = await setup(undefined, {
+      mode: 'dynamic',
+      disabledTools: ['tool_search'],
+    })
+    await preStep(ctx, agent, 1, 1)
+    const search = await execute(ctx, agent, 'tool_search', { query: 'browser' }, 'dynamic-fixed-search')
+    expect(search.isError).toBe(false)
+  })
+
   it('fails configuration with duplicate families or invalid limits', () => {
     expect(() => ProgressiveTools.resolveConfig({
       groups: [
@@ -794,5 +992,8 @@ describe('progressive tools plugin', () => {
       groups: [{ id: 'browser', include: ['browser_*'] }],
       skillBindings: [{ skill: 'x', groups: ['missing'] }],
     })).toThrow(/unknown group/)
+    expect(() => ProgressiveTools.resolveConfig({ disabledTools: [' '] })).toThrow(/must not be empty/)
+    expect(() => ProgressiveTools.resolveConfig({ disabledTools: ['browser_*'] })).toThrow(/exact tool name/)
+    expect(ProgressiveTools.resolveConfig({ disabledTools: ['run_code'] }).disabledTools).toEqual([])
   })
 })

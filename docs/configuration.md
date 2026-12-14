@@ -13,10 +13,10 @@ DSH composes bundle layers first, then the profile's `cordis.patch.yml`, then
 home patch or overlay can therefore override a profile row; the config editor
 refuses to save when that happens. A row for `dsh-progressive-tools` replaces the
 earlier row's whole `config` object, so no package default can override a user
-setting. The plugin page updates `alwaysVisible` inside the profile row and
-keeps that row's other keys. Wildcard note: a hand-written profile row that sets
-only `alwaysVisible` drops other bundle-configured fields; the schema default
-then fills them.
+setting. The plugin page updates `alwaysVisible` and `disabledTools` inside
+the profile row and keeps that row's other keys. Wildcard note: a hand-written
+profile row that sets only those fields drops other bundle-configured fields;
+the schema default then fills them.
 
 ## Runtime compatibility
 
@@ -36,6 +36,7 @@ selects `stable-proxy` or `dynamic`. The host owns session format migration.
 | `toolName` | string | `tool_search` | Discovery tool name. |
 | `dispatchToolName` | string | `tool_dispatch` | Stable dispatcher name. Must differ from `toolName`. |
 | `alwaysVisible` | string[] | bundle-patch list below | Exact names or `*` patterns kept on the fixed direct surface. |
+| `disabledTools` | string[] | `[]` | Exact names removed from the direct surface, the deferred catalog, and that tool's prompt guidance. Fixed and agent-scope names are ignored. |
 | `groups` | group[] | built-in rules | Ordered search and dynamic activation families; first match wins. |
 | `skillBindings` | binding[] | `[]` | Successful Skill calls that discover or activate named families. |
 | `maxResults` | integer | `2` | Maximum exact definitions returned by stable search, or group matches in dynamic mode. Caller `max_results` outside `1..maxResults` is clamped, not rejected. |
@@ -144,7 +145,8 @@ successful search, listed as a family sibling, or introduced by a Skill
 binding. This catches guessed or stale names before nested execution.
 
 A `status` listing is browse-only by default: it shows every family and member
-name but does not unlock dispatch. The rejection message points to the
+name but does not unlock dispatch. A family whose id is its only member's name
+appears once. The rejection message points to the
 deterministic recovery — search the exact name once and dispatch. Set
 `statusGrantsDiscovery: true` to let one status call unlock the whole catalog;
 that trades away the seen-schema guarantee, so reserve it for deployments with
@@ -191,21 +193,54 @@ character measurement, not a paid run.
 
 ## Manage tools from the plugin page
 
-The page lists the composition's tools in **enabled** (directly on the surface)
-and **not enabled** (deferred). Not-enabled tools are grouped by function for
-DSH's own tools and by plugin for tools that plugins inject; both sections and
-every pending subgroup collapse independently, and subgroups start collapsed.
-The list unions the global registry with every
-scope in each live agent's chain. Tools registered in an agent's own scope
-cannot be restricted away, so the page marks them fixed and disables their
-switch. `tool_search` and `tool_dispatch` stay fixed; `tool_result_read` is
-fixed only when `resultBudget` registers it.
+The page lists the composition's tools in **enabled** (directly on the
+surface), **not enabled** (deferred), and **disabled**. Each row is a three-state
+control. Not-enabled tools are grouped by function for DSH's own tools and by
+plugin for tools that plugins inject; all three sections and every pending
+subgroup collapse independently, and subgroups start collapsed. The list unions
+the global registry with every scope in each live agent's chain.
 
-A switch writes an explicit list: a wildcard survives a save only when every
+Tools registered in an agent's own scope cannot be restricted away, so the page
+marks them **agent scope** and locks their control: the host cannot keep their
+schema out of the request. `tool_search` is **plugin-fixed** in both modes;
+`tool_dispatch` and `tool_result_read` (when `resultBudget` registers it) are
+**plugin-fixed** in `stable-proxy` mode. Neither fixed kind nor an agent-scope
+row can be disabled. All other rows can move between the three states, except
+that a positive `autoloadMaxTools` locks the controls as described below.
+
+A state change writes both lists. A wildcard survives a save only when every
 tool it currently covers stays enabled, otherwise its remaining matches become
-exact names. `alwaysVisible` is volatile, so the running plugin adopts the list
-without a restart and the next request assembles with the new surface; that
-one-time change invalidates the provider prefix cache, exactly like a hand edit.
+exact names; a disabled name is never covered. `alwaysVisible` and
+`disabledTools` are volatile, so the running plugin adopts the lists without a
+restart and the next request assembles with the new surface; that one-time
+change invalidates the provider prefix cache, exactly like a hand edit.
+
+## Disabled tools
+
+`disabledTools` is an exact-name list. It removes a name from the direct
+surface, the deferred catalog, the capability summary, and that tool's
+`tool:<name>` prompt guidance, so a search, a `status` listing, a direct call,
+and `tool_dispatch` all fail to reach it. It overrides `alwaysVisible`: a name
+listed in both is disabled, and the page removes the exact name from
+`alwaysVisible` when saving.
+
+The list does not unregister the tool. It is a model-reachability setting, not
+an authorization boundary: programmatic callers outside this plugin's routing
+keep their own access. Fixed plugin tools (the discovery tool in both modes;
+dispatch and the result reader in `stable-proxy` mode) and tools registered in
+an agent's own scope are ignored because neither can be fully hidden; the page
+labels those rows instead of offering the state. Wildcards are rejected; the
+list accepts exact tool names only. A page save preserves stored entries that
+name ignored tools, so a save from one agent cannot re-enable a tool for
+another agent. When `autoloadMaxTools` is positive, the
+page locks the controls because autoload supplies the remaining tools; turn it
+off to change a state. Disabled entries still win while it is on.
+
+If the same tool was already visible or discoverable earlier in a live session,
+its schema or search result may remain in conversation history. Disabling stops
+new exposure and rejects calls, but it cannot erase history; a new session sees
+nothing. The list is stored in the profile row with the rest of the plugin
+config.
 
 ## Full stable example
 
@@ -218,6 +253,7 @@ one-time change invalidates the provider prefix cache, exactly like a hand edit.
     statusGrantsDiscovery: false
     deferToolGuidance: true
     alwaysVisible: [read, edit, bash, skill, write, web_search, todo_write, ask_user_question]
+    disabledTools: []
     groups:
       - id: browser
         description: Browser navigation and page interaction
