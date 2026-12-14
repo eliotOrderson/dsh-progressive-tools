@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
+import { classifyTools } from '../src/shared/classify.js'
 
 const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 const PACKAGE = '@mr.robot/dsh-progressive-tools'
@@ -129,8 +130,20 @@ interface Write {
   disabled: string[]
 }
 
-function setupPage(overrides: Partial<typeof catalog> = {}, saveError?: string, commitOnError = false, locale: 'en' | 'zh' = 'en') {
-  const served = { ...catalog, ...overrides }
+function setupPage(
+  overrides: Partial<typeof catalog> = {},
+  saveError?: string,
+  commitOnError = false,
+  locale: 'en' | 'zh' = 'en',
+  legacySnapshot = false,
+) {
+  const base = { ...catalog, ...overrides }
+  const classified = classifyTools(base.tools.map(tool => tool.name))
+  const served = legacySnapshot ? base : {
+    ...base,
+    groups: classified.groups,
+    tools: base.tools.map(tool => ({ ...tool, group: classified.groupOf.get(tool.name) ?? 'plugin:other' })),
+  }
   const localeDictionaries: Record<string, Record<string, string>> = {}
   const writes: Write[] = []
   let registration: { options: Record<string, unknown>; component: (props: unknown) => unknown } | undefined
@@ -406,6 +419,20 @@ describe('management page client', () => {
     const tree = await renderPage(registration, runtime)
     const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
     expect(groups).toEqual(['Acme (1)', 'IDE 桥接 (1)', '任务看板 (1)', '网页与 X 搜索 (2)', '其他插件 (1)'])
+  })
+
+  it('keeps pending tools actionable when an older host omits group metadata', async () => {
+    const { registration, runtime } = setupPage({}, undefined, false, 'en', true)
+    let tree = await renderPage(registration, runtime)
+    expect(headingsOf(tree)).toEqual(['Enabled (2)', 'Not enabled (1)', 'Disabled (0)'])
+    tree = expandAllGroups(registration, runtime, tree)
+    expect(stateControls(tree).map(node => node.props['data-tool'])).toEqual([
+      'tool_search',
+      'read',
+      'bash',
+    ])
+    expect(findAll(tree, node => node.type === 'h6').map(node => texts(node).join('')))
+      .toEqual(['Other plugins (1)'])
   })
 
   it('renders empty sections without groups', async () => {

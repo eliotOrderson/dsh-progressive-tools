@@ -1,3 +1,5 @@
+allowBuilds:
+  esbuild: true
 minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-agent-loop@0.1.7-rc.2 || 0.2.0-rc.1'
   - '@deepseek-ai/dsh-agent@0.1.7-rc.2 || 0.2.0-rc.1'

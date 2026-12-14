@@ -39,6 +39,32 @@ describe('catalogSnapshot', () => {
     expect(snapshot.tools.filter(entry => entry.enabled).map(entry => entry.name)).toEqual(['read', 'tool_dispatch', 'tool_search'])
   })
 
+  it('attaches shared group metadata to every tool', () => {
+    const snapshot = catalogSnapshot(
+      [
+        schema('read'),
+        schema('bash'),
+        schema('tool_search'),
+        schema('ide_lsp'),
+        schema('acme_deploy'),
+        schema('mystery'),
+      ],
+      resolveConfig({ alwaysVisible: ['read'] }),
+    )
+    expect(snapshot.groups.map(group => group.id)).toEqual([
+      'builtin:files',
+      'builtin:terminal',
+      'builtin:tools',
+      'plugin:acme',
+      'plugin:ide',
+      'plugin:other',
+    ])
+    expect(snapshot.tools.find(entry => entry.name === 'read')?.group).toBe('builtin:files')
+    expect(snapshot.tools.find(entry => entry.name === 'ide_lsp')?.group).toBe('plugin:ide')
+    const known = new Set(snapshot.groups.map(group => group.id))
+    expect(snapshot.tools.every(entry => known.has(entry.group))).toBe(true)
+  })
+
   it('reports autoload as the source of the remaining surface', () => {
     const schemas = [schema('tool_search'), schema('tool_dispatch'), schema('read'), schema('bash')]
     const config = resolveConfig({ alwaysVisible: ['read'], autoloadMaxTools: 3 })

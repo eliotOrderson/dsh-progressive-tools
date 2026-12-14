@@ -1,4 +1,12 @@
-function ConfigurationPage(props) {
+import { Fragment, h, useEffect, useMemo, useRef, useState } from '../bootstrap.js'
+import { CLASSES } from '../styles/classes.js'
+import { ToolGroup, ToolRow, ToolSection } from '../components/index.js'
+import { nextSurface } from '../../shared/surface.js'
+import { deriveView } from './model.js'
+import { pollSave } from './save.js'
+import { messageOf } from '../utils.js'
+
+export function ConfigurationPage(props) {
   const { view, loadCatalog, saveTools, t } = props
   const [patterns, setPatterns] = useState(null)
   const [disabled, setDisabled] = useState(null)
@@ -48,25 +56,8 @@ function ConfigurationPage(props) {
 
   const effective = useMemo(() => patterns ?? [], [patterns])
   const effectiveDisabled = useMemo(() => new Set(disabled ?? []), [disabled])
-  const visible = useMemo(() => {
-    if (catalog === null) return new Set()
-    // Once the page has both lists, they are the authority: the catalog's
-    // per-tool flags are a load-time snapshot and go stale after a save.
-    if (patterns === null || disabled === null) {
-      return new Set(catalog.tools.filter(tool => tool.fixed || tool.enabled).map(tool => tool.name))
-    }
-    return surfaceNames(catalog.tools, patterns, catalog.autoload === true, effectiveDisabled)
-  }, [catalog, patterns, disabled, effectiveDisabled])
-  const byFixedThenName = (left, right) =>
-    Number(right.fixed) - Number(left.fixed) || left.name.localeCompare(right.name)
-  const active = catalog === null ? [] : catalog.tools.filter(tool => visible.has(tool.name)).sort(byFixedThenName)
-  const disabledTools = catalog === null
-    ? []
-    : catalog.tools.filter(tool => !tool.fixed && effectiveDisabled.has(tool.name))
-  const pending = catalog === null
-    ? []
-    : catalog.tools.filter(tool => !visible.has(tool.name) && !effectiveDisabled.has(tool.name)).sort(byFixedThenName)
-  const pendingGroups = catalog === null ? { builtin: [], plugins: [] } : classifyTools(pending)
+  const derived = useMemo(() => deriveView(catalog, patterns, disabled), [catalog, patterns, disabled])
+  const { visible, active, disabledTools, pending, pendingGroups } = derived
 
   function toggleSection(section) {
     setExpanded(current => ({ ...current, [section]: !current[section] }))
@@ -74,6 +65,12 @@ function ConfigurationPage(props) {
 
   function toggleGroup(group) {
     setExpandedGroups(current => ({ ...current, [group]: !current[group] }))
+  }
+
+  function groupDomId(group) {
+    return group.kind === 'builtin'
+      ? `dpt-group-${group.id.replace('builtin:', '')}`
+      : `dpt-group-${group.id.replaceAll(':', '-')}`
   }
 
   function groupProps(key, id, title, group) {
@@ -152,27 +149,25 @@ function ConfigurationPage(props) {
   const pendingTitle = t('pending', { count: String(pending.length) })
   const pendingBody = pending.length === 0
     ? h('p', { className: CLASSES.help }, t('emptyPending'))
-    : h(React.Fragment, null,
-      pendingGroups.builtin.length === 0 ? null : h(React.Fragment, null,
+    : h(Fragment, null,
+      pendingGroups.builtin.length === 0 ? null : h(Fragment, null,
         h('h5', { className: CLASSES.sourceTitle }, t('builtinTools')),
         pendingGroups.builtin.map((group) => {
           const title = t(group.labelKey)
-          const key = `builtin:${group.id}`
           return h(ToolGroup, {
-            key,
-            ...groupProps(key, `dpt-group-${group.id}`, title, group),
+            key: group.id,
+            ...groupProps(group.id, groupDomId(group), title, group),
           })
         })),
-      pendingGroups.plugins.length === 0 ? null : h(React.Fragment, null,
+      pendingGroups.plugins.length === 0 ? null : h(Fragment, null,
         h('h5', { className: CLASSES.sourceTitle }, t('pluginTools')),
         pendingGroups.plugins.map((group) => {
           const title = group.labelKey !== null
             ? t(group.labelKey)
             : group.label === null ? t('groupOther') : group.label
-          const key = `plugin:${group.id}`
           return h(ToolGroup, {
-            key,
-            ...groupProps(key, `dpt-group-plugin-${group.id}`, title, group),
+            key: group.id,
+            ...groupProps(group.id, groupDomId(group), title, group),
           })
         })))
   const disabledTitle = t('disabled', { count: String(disabledTools.length) })
@@ -189,7 +184,7 @@ function ConfigurationPage(props) {
         : null),
     status === 'saving' ? h('p', { className: CLASSES.help, role: 'status' }, t('saving')) : null,
     status === 'saved' ? h('p', { className: CLASSES.saved, role: 'status' }, t('saved')) : null,
-    failure === '' ? null : h(React.Fragment, null,
+    failure === '' ? null : h(Fragment, null,
       h('p', { className: CLASSES.error, role: 'alert' }, failure),
       h('button', {
         type: 'button',
@@ -209,7 +204,7 @@ function ConfigurationPage(props) {
           setAttempt(value => value + 1)
         },
       }, t('retry'))),
-    catalog === null ? null : h(React.Fragment, null,
+    catalog === null ? null : h(Fragment, null,
       h(ToolSection, {
         id: 'dpt-enabled-tools',
         title: enabledTitle,

@@ -13,9 +13,13 @@ pnpm run check          # typecheck, lint, tests, build, client check, publint
 pnpm peers check
 ```
 
-`client.js` is generated from the fragments in `src/ui/`. Edit those files and
-run `pnpm run build:client`; `pnpm run check` runs `check:client`, which fails
-when the committed artifact is stale.
+`client.js` is bundled from the ES modules in `src/ui/` by
+`scripts/build-client.mjs` (esbuild, CommonJS factory, React kept external).
+Edit those modules and run `pnpm run build:client`; `pnpm run check` runs
+`check:client`, which fails when the committed artifact is stale. Surface
+selection and tool classification live in `src/shared/`. The host uses both; the
+page imports the shared surface rules and renders the host's group metadata.
+Change those rules there rather than adding a second copy to the page.
 
 Run `pnpm run check` before finishing. For changes that can affect the request
 prefix, also measure a real session with `pnpm run cache-report <session-id>`

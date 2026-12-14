@@ -13,6 +13,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { scopeChainOf } from '@deepseek-ai/dsh-scope'
 import type { ResolvedConfig } from '../types/index.js'
 import { autoloadsSurface, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
+import { classifyTools, type ToolGroupInfo } from '../shared/classify.js'
 
 export const CATALOG_REMOTE_NAMESPACE = 'progressiveTools'
 
@@ -36,10 +37,14 @@ export interface CatalogToolEntry {
   readonly enabled: boolean
   /** Hidden from the direct surface and the deferred catalog. */
   readonly disabled: boolean
+  /** Group id assigned by the shared classifier; the page does not reclassify. */
+  readonly group: string
 }
 
 export interface CatalogSnapshot {
   readonly tools: readonly CatalogToolEntry[]
+  /** Group metadata for every `group` id in `tools`. */
+  readonly groups: readonly ToolGroupInfo[]
   /** The patterns the running composition resolves `alwaysVisible` to. */
   readonly patterns: readonly string[]
   /** Exact names removed from every model-facing path. */
@@ -60,7 +65,8 @@ interface ConfigEditorLike {
  * `run_code` is the PTC transport, not a selectable tool.
  * @param schemas - every schema the composition exposes in any live scope.
  * @param config - the resolved composition config.
- * @returns sorted tool entries, the effective patterns, and the autoload flag.
+ * @returns sorted tool entries, their shared group metadata, the effective
+ *   patterns, and the autoload flag.
  */
 export function catalogSnapshot(
   schemas: readonly CatalogSchema[],
@@ -71,8 +77,9 @@ export function catalogSnapshot(
   const fixed = new Set([...pluginFixed, ...alwaysEnabled])
   const disabled = new Set(config.disabledTools.filter(name => !fixed.has(name)))
   const enabled = stableSurfaceNames(schemas, config)
-  const tools = schemas
-    .filter(schema => schema.name !== 'run_code')
+  const visible = schemas.filter(schema => schema.name !== 'run_code')
+  const classified = classifyTools(visible.map(schema => schema.name))
+  const tools = visible
     .map((schema): CatalogToolEntry => ({
       name: schema.name,
       description: schema.description,
@@ -83,10 +90,12 @@ export function catalogSnapshot(
       enabled: !disabled.has(schema.name)
         && (enabled.has(schema.name) || alwaysEnabled.has(schema.name)),
       disabled: disabled.has(schema.name),
+      group: classified.groupOf.get(schema.name) ?? 'plugin:other',
     }))
     .sort((left, right) => left.name.localeCompare(right.name))
   return {
     tools,
+    groups: classified.groups,
     patterns: [...config.alwaysVisible],
     disabled: [...disabled].sort(),
     autoload: autoloadsSurface(schemas, config),

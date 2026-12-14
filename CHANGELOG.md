@@ -22,6 +22,16 @@ All notable changes to this project are documented here. The format follows
   not-enabled sections expand and collapse independently, and every pending
   subgroup starts collapsed and toggles on its own.
 
+### Changed
+
+- The management page is now an esbuild bundle of ES modules under `src/ui/`;
+  the shipped `client.js` is minified and smaller. Surface selection and tool
+  classification live in `src/shared/`; the host applies both and the page
+  renders the resulting group metadata, so the two sides cannot drift when
+  updated together. If an older Host snapshot omits the group metadata, the
+  page keeps pending tools in one plugin group instead of hiding them; restart
+  the Host to restore normal grouping.
+
 ### Fixed
 
 - Disabled tools now lose their `tool:<name>` prompt guidance in `dynamic`

@@ -7,6 +7,7 @@
 import type { ResolvedConfig } from '../types/index.js'
 import { matchesToolName, samePatterns } from './patterns.js'
 import { CODING_PROFILE_PATTERNS, DEFAULT_ALWAYS_VISIBLE } from './defaults.js'
+import { surfaceNames, type SurfaceTool } from '../shared/surface.js'
 
 /** The only schema field the surface rules read. */
 export interface SurfaceSchema {
@@ -27,7 +28,7 @@ export function fixedSurfaceNames(config: ResolvedConfig): ReadonlySet<string> {
   return names
 }
 
-function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: ResolvedConfig): Set<string> {
+function surfacePatterns(schemas: readonly SurfaceSchema[], config: ResolvedConfig): readonly string[] {
   let patterns = config.alwaysVisible
   if (config.profile === 'auto' && samePatterns(patterns, DEFAULT_ALWAYS_VISIBLE)) {
     const terminal = schemas.some(schema =>
@@ -35,12 +36,28 @@ function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: Resolved
     )
     if (terminal) patterns = [...DEFAULT_ALWAYS_VISIBLE, ...CODING_PROFILE_PATTERNS]
   }
-  const disabled = new Set(config.disabledTools)
+  return patterns
+}
+
+function surfaceTools(
+  schemas: readonly SurfaceSchema[],
+  fixed: ReadonlySet<string>,
+): SurfaceTool[] {
+  return schemas.map(schema => ({
+    name: schema.name,
+    fixed: fixed.has(schema.name),
+    autoloadable: schema.name !== 'run_code',
+  }))
+}
+
+function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: ResolvedConfig): Set<string> {
   const fixed = fixedSurfaceNames(config)
-  return new Set(schemas
-    .filter(schema => fixed.has(schema.name)
-      || (!disabled.has(schema.name) && matchesToolName(schema.name, patterns)))
-    .map(schema => schema.name))
+  return surfaceNames(
+    surfaceTools(schemas, fixed),
+    surfacePatterns(schemas, config),
+    false,
+    new Set(config.disabledTools),
+  )
 }
 
 /**
@@ -50,16 +67,13 @@ function patternSurfaceNames(schemas: readonly SurfaceSchema[], config: Resolved
  * @returns the names kept directly available, including the plugin's own tools.
  */
 export function stableSurfaceNames(schemas: readonly SurfaceSchema[], config: ResolvedConfig): Set<string> {
-  const names = patternSurfaceNames(schemas, config)
-  if (config.autoloadMaxTools <= 0) return names
-  const disabled = new Set(config.disabledTools)
-  const deferred = schemas.filter(schema =>
-    schema.name !== 'run_code' && !names.has(schema.name) && !disabled.has(schema.name),
+  const fixed = fixedSurfaceNames(config)
+  return surfaceNames(
+    surfaceTools(schemas, fixed),
+    surfacePatterns(schemas, config),
+    autoloadsSurface(schemas, config),
+    new Set(config.disabledTools),
   )
-  if (deferred.length > 0 && deferred.length <= config.autoloadMaxTools) {
-    for (const schema of deferred) names.add(schema.name)
-  }
-  return names
 }
 
 /**

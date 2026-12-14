@@ -1,36 +1,3 @@
-const CLASSES = {
-  root: 'dpt-root',
-  header: 'dpt-header',
-  title: 'dpt-title',
-  description: 'dpt-description',
-  error: 'dpt-error',
-  help: 'dpt-help',
-  section: 'dpt-section',
-  sectionHeading: 'dpt-section-heading',
-  sectionToggle: 'dpt-section-toggle',
-  sectionTitle: 'dpt-section-title',
-  sectionBody: 'dpt-section-body',
-  caret: 'dpt-caret',
-  sourceTitle: 'dpt-source-title',
-  group: 'dpt-group',
-  groupTitle: 'dpt-group-title',
-  groupToggle: 'dpt-group-toggle',
-  groupCaret: 'dpt-group-caret',
-  groupBody: 'dpt-group-body',
-  groupLabel: 'dpt-group-label',
-  groupCount: 'dpt-group-count',
-  list: 'dpt-list',
-  row: 'dpt-row',
-  rowText: 'dpt-row-text',
-  rowName: 'dpt-row-name',
-  rowMeta: 'dpt-row-meta',
-  chip: 'dpt-chip',
-  saved: 'dpt-saved',
-  retry: 'dpt-retry',
-  footnote: 'dpt-footnote',
-}
-
-const CSS = `
 .dpt-root{display:grid;gap:12px;color:var(--dsw-alias-label-primary,inherit);font-size:13px;line-height:20px}
 .dpt-header{display:grid;gap:2px}
 .dpt-title{margin:0;font-size:14px;font-weight:600;line-height:22px}
@@ -73,4 +40,3 @@ const CSS = `
 .dpt-retry{justify-self:start;display:inline-flex;align-items:center;height:28px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4,rgba(127,127,127,.3));border-radius:8px;color:var(--dsw-alias-label-primary,inherit);background:0 0;font:inherit;font-size:12px;cursor:pointer}
 .dpt-retry:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
 .dpt-footnote{margin:0;color:var(--dsw-alias-label-caption,inherit);font-size:12px;line-height:18px}
-`

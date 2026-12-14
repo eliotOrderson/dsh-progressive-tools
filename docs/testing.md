@@ -26,8 +26,9 @@ executor. `pnpm run baseline` is a character measurement, not a paid task run.
 | `baseline-cli.spec.ts` | Deterministic character report for direct content and whole-object program returns |
 | `remaining.spec.ts` | Autoload, auto profile, `run_code` model budget, cancellation, deferred-protocol probe, offline arms |
 | `render.spec.ts` | Compact rendering: signatures, enums, nested and constrained schemas, repeat notes, budget notices, sentence cuts, truncation |
-| `remote.spec.ts` | Management-page catalog snapshot, disabled and fixed-reason projection, mode-specific transport names, multi-scope union, live config provider, ignored-entry preservation, wildcard rejection, `setVisible`/`setTools` writes through the editor and missing-editor rejection |
-| `client-page.spec.ts` | Management-page registration, three-state controls, roving tab stop, grouping by function and plugin, section and subgroup expand/collapse, pattern rewriting, disabled override, save failure/recovery (including the disabled list), autoload lock |
+| `shared.spec.ts` | Wildcard matching, surface selection and rewrites (including disabled and PTC autoload exclusions), and the host-owned tool classification metadata |
+| `remote.spec.ts` | Management-page catalog snapshot, disabled and fixed-reason projection, shared group metadata, mode-specific transport names, multi-scope union, live config provider, ignored-entry preservation, wildcard rejection, `setVisible`/`setTools` writes through the editor and missing-editor rejection |
+| `client-page.spec.ts` | Management-page registration, three-state controls, roving tab stop, host-provided grouping by function and plugin, legacy snapshot fallback, section and subgroup expand/collapse, pattern rewriting, disabled override, save failure/recovery (including the disabled list), autoload lock |
 | `docs.spec.ts` | Relative markdown links resolve, regression rows name live tests, changelog version matches `package.json` |
 
 ## Regression scenarios
@@ -53,6 +54,7 @@ Each symptom below appeared in a real session before it was fixed.
 | Two quick state changes bring a just-deferred tool back | `client-page.spec.ts` › does not resurrect a tool moved to the pending state | Pattern rewriting starts from the live list, never a stale snapshot |
 | A disabled tool still appears in search or dispatch | `plugin.spec.ts` › hides a disabled tool from the request, search, status, dispatch, and direct calls | Disabled names leave the direct surface and the deferred catalog |
 | A wildcard re-enables a disabled tool | `plugin.spec.ts` › lets disabled beat a wildcard on the runtime surface | Disabled names leave the request even under a matching pattern |
+| An older Host snapshot leaves the pending section empty | `client-page.spec.ts` › keeps pending tools actionable when an older host omits group metadata | Missing group metadata falls back to a visible group instead of dropping rows |
 | A save reports success although the answer was lost | `client-page.spec.ts` › keeps the flip when the answer is lost but the write landed | Confirmation polls the reloaded Host state instead of trusting the RPC answer |
 
 These tests use the real `AgentLoop`, real scope binding (`createScope` plus

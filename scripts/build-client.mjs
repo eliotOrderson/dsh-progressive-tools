@@ -1,48 +1,53 @@
 #!/usr/bin/env node
 /**
- * Generate the shipped root client.js from the src/ui fragments.
+ * Bundle the shipped root client.js from the `src/ui/` ES modules with esbuild.
  *
- * Fragments are plain script bodies without imports, concatenated in the fixed
- * order below inside the host module factory. Indentation is fixed at four
- * spaces so the output is reproducible. `--check` verifies the artifact is not
- * stale instead of writing it.
+ * The bundle stays a CommonJS factory inside the host's
+ * `window.__ModuleLoader__.load({ factory(require) { ... } })` wrapper, so the
+ * browser still gets React through the loader's `require` seed. The output is
+ * minified and tree-shaken; the source modules remain the reviewable artifact.
+ * `--check` verifies the committed bundle is not stale instead of writing it.
  */
 
+import { build } from 'esbuild'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-
+const entry = join(root, 'src', 'ui', 'entry.js')
 const PACKAGE = '@mr.robot/dsh-progressive-tools'
-
-// Fixed order: each fragment may use names declared by an earlier one.
-const FRAGMENTS = [
-  'bootstrap.js',
-  'i18n.js',
-  'styles.js',
-  'helpers.js',
-  'classify.js',
-  'components.js',
-  'page-hooks.js',
-  'page.js',
-  'register.js',
-]
 
 function indent(text, spaces) {
   const pad = ' '.repeat(spaces)
   return text.split('\n').map(line => (line === '' ? '' : pad + line)).join('\n')
 }
 
-function generate() {
-  const body = FRAGMENTS
-    .map(name => indent(readFileSync(join(root, 'src', 'ui', name), 'utf8').replace(/\n$/, ''), 4))
-    .join('\n\n')
-  return `window.__ModuleLoader__.load({\n  id: '${PACKAGE}',\n  factory(require) {\n${body}\n  },\n})\n`
+async function generate() {
+  const result = await build({
+    entryPoints: [entry],
+    absWorkingDir: root,
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'browser',
+    target: ['es2022'],
+    external: ['react'],
+    minify: true,
+    treeShaking: true,
+    charset: 'utf8',
+    legalComments: 'none',
+    logLevel: 'silent',
+    loader: { '.css': 'text' },
+  })
+  const bundled = result.outputFiles?.[0]?.text
+  if (bundled === undefined) throw new Error('esbuild produced no client output')
+  const body = indent(bundled.trimEnd(), 4)
+  return `window.__ModuleLoader__.load({\n  id: '${PACKAGE}',\n  factory(require) {\n    const module = { exports: {} }\n    const exports = module.exports\n${body}\n    return module.exports.default ?? module.exports\n  },\n})\n`
 }
 
 const target = join(root, 'client.js')
-const generated = generate()
+const generated = await generate()
 
 if (process.argv.includes('--check')) {
   const existing = readFileSync(target, 'utf8')

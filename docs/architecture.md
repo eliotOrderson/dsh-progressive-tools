@@ -214,12 +214,12 @@ The browser half is a client bundle (`./client`, declared through `dsh.client`)
 that registers into `plugins.bundle.config`, keyed by the package name. The
 Host half exposes `progressiveTools/catalog`, `progressiveTools/setVisible`, and
 `progressiveTools/setTools`. The catalog projects every scope in each live
-agent's chain plus the resolved patterns, disabled names, and the fixed reason
-for each row; the write goes through `ctx.configEditor.edit()`, the same path
-every plugin page uses. `alwaysVisible` and `disabledTools` are volatile, so a
-saved list is committed into the running fiber, and `apply` re-reads both on
-each request without restarting
-the plugin.
+agent's chain plus the resolved patterns, disabled names, the fixed reason for
+each row, and the shared group metadata. The write goes through
+`ctx.configEditor.edit()`, the same path every plugin page uses.
+`alwaysVisible` and `disabledTools` are volatile, so a saved list is committed
+into the running fiber, and `apply` re-reads both on each request without
+restarting the plugin.
 
 ## Module layout
 
@@ -229,7 +229,8 @@ the public exports, `name`/`inject`, and `apply(ctx, input)`, which forwards to
 
 | Folder | Responsibility |
 | --- | --- |
-| `config/` | Config schema and resolution, defaults, wildcard patterns, stable-surface rules |
+| `shared/` | Dependency-free wildcard matching and surface selection used by both halves; host-side tool classification |
+| `config/` | Config schema and resolution, defaults, stable-surface rules |
 | `types/` | Shared interfaces: catalog, config, and protocol values |
 | `catalog/` | Tokenization, catalog construction, family and tool search |
 | `protocol/` | Host event and result parsing, projections, protocol constants and schemas |
@@ -237,13 +238,15 @@ the public exports, `name`/`inject`, and `apply(ctx, input)`, which forwards to
 | `render/` | Model-facing text: one-lining, truncation, and search-result rendering |
 | `host/` | Remote surface for the browser management page |
 | `eval/` | Local cost and size accounting, offline experiment summaries |
-| `ui/` | `client.js` fragments; the root artifact is generated |
+| `ui/` | Client ES modules; the root `client.js` is an esbuild bundle of them |
 
 Imports flow one way:
 
 ```text
 types <- config <- catalog <- {protocol, render, host} <- runtime <- index
-eval depends only on types, catalog, and its own modules.
+shared is a leaf imported by config, host, and the client bundle; it imports
+only its own modules. eval depends only on types, catalog, and its own modules.
+The client is bundled separately.
 ```
 
 `runtime/install.ts` builds the `Runtime` object that every runtime module
@@ -252,7 +255,12 @@ module-level state. The two remaining module-level stores are documented where
 they live: the lazily resolved SDK renderer cache in `runtime/prompt.ts` and the
 per-agent result stores in `runtime/result-budget.ts`.
 
-`client.js` at the repository root is generated from `src/ui/*.js` by
-`scripts/build-client.mjs`. Edit the fragments and run `pnpm run build:client`;
-`pnpm run check` includes `check:client`, which fails when the artifact is
-stale.
+`client.js` at the repository root is an esbuild bundle of `src/ui/entry.js`,
+produced by `scripts/build-client.mjs` as a CommonJS factory with React kept
+external and the output minified and tree-shaken. Edit the modules and run
+`pnpm run build:client`; `pnpm run check` includes `check:client`, which fails
+when the artifact is stale. The host computes tool groups with
+`src/shared/classify.ts`, and the page consumes the snapshot's `group` and
+`groups` fields instead of keeping a second classification table. If an older
+Host omits those fields, the page puts the pending tools in one plugin group so
+they stay actionable; restarting the Host restores the normal grouping.

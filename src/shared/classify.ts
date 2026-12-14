@@ -1,14 +1,33 @@
 /**
- * Group the pending tool list for the management page.
+ * Group tools for the management page.
  *
- * The catalog reports only a name and a description, so classification is
- * name-based: DSH's own tools map to a function, known plugin families map to
- * a display label, and an unknown plugin keeps its name prefix as its family.
- * Exact DSH names win over the plugin rules because a plugin may shadow a
- * built-in tool with a shared prefix (for example `web_search` under `web_`).
+ * DSH's own tools map to a function, known plugin families map to a display
+ * label, and an unknown plugin keeps its name prefix as its family. Exact DSH
+ * names win over the plugin rules because a plugin may shadow a built-in tool
+ * with a shared prefix (for example `web_search` under `web_`).
+ *
+ * The host computes this once per catalog snapshot; the page only renders the
+ * metadata, so the tables cannot drift between the two sides.
  */
 
-const BUILTIN_EXACT = {
+export type ToolGroupKind = 'builtin' | 'plugin'
+
+export interface ToolGroupInfo {
+  /** Prefixed with its kind so built-in and plugin ids cannot collide. */
+  readonly id: string
+  readonly kind: ToolGroupKind
+  /** English fallback when no locale key exists. */
+  readonly label: string | null
+  readonly labelKey: string | null
+}
+
+export interface ToolClassification {
+  /** Built-in groups in their fixed order, then plugin groups by label. */
+  readonly groups: readonly ToolGroupInfo[]
+  readonly groupOf: ReadonlyMap<string, string>
+}
+
+const BUILTIN_EXACT: Readonly<Record<string, string>> = {
   read: 'files',
   write: 'files',
   edit: 'files',
@@ -79,7 +98,7 @@ const BUILTIN_EXACT = {
   read_mcp_resource: 'tools',
 }
 
-const BUILTIN_PREFIXES = [
+const BUILTIN_PREFIXES: readonly (readonly [string, string])[] = [
   ['job_', 'terminal'],
   ['terminal_', 'terminal'],
   ['schedule_', 'workflow'],
@@ -93,9 +112,9 @@ const BUILTIN_PREFIXES = [
   ['session_', 'sessions'],
 ]
 
-const BUILTIN_ORDER = ['files', 'terminal', 'web', 'tasks', 'agents', 'sessions', 'workflow', 'ui', 'tools']
+const BUILTIN_ORDER = ['files', 'terminal', 'web', 'tasks', 'agents', 'sessions', 'workflow', 'ui', 'tools'] as const
 
-const BUILTIN_LABELS = {
+const BUILTIN_LABELS: Readonly<Record<string, string>> = {
   files: 'groupFiles',
   terminal: 'groupTerminal',
   web: 'groupWeb',
@@ -107,7 +126,7 @@ const BUILTIN_LABELS = {
   tools: 'groupTools',
 }
 
-const PLUGIN_RULES = [
+const PLUGIN_RULES: readonly { readonly id: string; readonly prefixes: readonly string[] }[] = [
   { id: 'ide', prefixes: ['ide_'] },
   { id: 'task-board', prefixes: ['task_board_'] },
   { id: 'web-search-extend', prefixes: ['web_'] },
@@ -118,7 +137,7 @@ const PLUGIN_RULES = [
   { id: 'mcp', prefixes: ['mcp_', 'mcp__'] },
 ]
 
-const PLUGIN_LABELS = {
+const PLUGIN_LABELS: Readonly<Record<string, string>> = {
   ide: 'IDE Bridge',
   'task-board': 'Task Board',
   'web-search-extend': 'Web Search Extend',
@@ -129,7 +148,7 @@ const PLUGIN_LABELS = {
   mcp: 'MCP',
 }
 
-const PLUGIN_LABEL_KEYS = {
+const PLUGIN_LABEL_KEYS: Readonly<Record<string, string>> = {
   ide: 'pluginIde',
   'task-board': 'pluginTaskBoard',
   'web-search-extend': 'pluginWebSearchExtend',
@@ -145,26 +164,26 @@ const GENERIC_PREFIXES = new Set([
   'cancel', 'run', 'start', 'stop', 'send', 'read', 'write', 'new', 'check',
 ])
 
-function hasOwn(object, key) {
+function hasOwn(object: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, key)
 }
 
-function builtinGroupOf(name) {
-  if (hasOwn(BUILTIN_EXACT, name)) return BUILTIN_EXACT[name]
+function builtinGroupOf(name: string): string | null {
+  if (hasOwn(BUILTIN_EXACT, name)) return BUILTIN_EXACT[name] ?? null
   for (const [prefix, group] of BUILTIN_PREFIXES) {
     if (name.startsWith(prefix)) return group
   }
   return null
 }
 
-function pluginFamily(name) {
+function pluginFamily(name: string): string {
   const parts = name.split('_').filter(part => part !== '')
   if (parts.length < 2) return ''
-  if (GENERIC_PREFIXES.has(parts[0])) return `${parts[0]}_${parts[1]}`
-  return parts[0]
+  if (GENERIC_PREFIXES.has(parts[0] ?? '')) return `${parts[0] ?? ''}_${parts[1] ?? ''}`
+  return parts[0] ?? ''
 }
 
-function prettify(prefix) {
+function prettify(prefix: string): string {
   return prefix
     .split('_')
     .filter(part => part !== '')
@@ -172,10 +191,20 @@ function prettify(prefix) {
     .join(' ')
 }
 
-function pluginGroupOf(name) {
+interface PluginGroup {
+  readonly id: string
+  readonly label: string | null
+  readonly labelKey: string | null
+}
+
+function pluginGroupOf(name: string): PluginGroup {
   for (const rule of PLUGIN_RULES) {
     if (rule.prefixes.some(prefix => name.startsWith(prefix))) {
-      return { id: rule.id, label: PLUGIN_LABELS[rule.id] ?? prettify(rule.id), labelKey: PLUGIN_LABEL_KEYS[rule.id] ?? null }
+      return {
+        id: rule.id,
+        label: PLUGIN_LABELS[rule.id] ?? prettify(rule.id),
+        labelKey: PLUGIN_LABEL_KEYS[rule.id] ?? null,
+      }
     }
   }
   const family = pluginFamily(name)
@@ -187,36 +216,40 @@ function pluginGroupOf(name) {
   }
 }
 
-function push(map, id, label, labelKey, tool) {
-  const group = map.get(id) ?? { id, label, labelKey, tools: [] }
-  group.tools.push(tool)
-  map.set(id, group)
+function groupInfo(kind: ToolGroupKind, id: string, label: string | null, labelKey: string | null): ToolGroupInfo {
+  return { id: `${kind}:${id}`, kind, label, labelKey }
 }
 
 /**
- * Split pending tools into the two visible families.
- * @param tools - pending entries in display order.
- * @returns Built-in function groups in a fixed order and plugin groups sorted by label.
+ * Classify tool names into the groups the page renders.
+ * @param names - catalog tool names in display order.
+ * @returns group metadata and a name-to-group-id map.
  */
-function classifyTools(tools) {
-  const builtin = new Map()
-  const plugins = new Map()
-  for (const tool of tools) {
-    const builtinGroup = builtinGroupOf(tool.name)
+export function classifyTools(names: readonly string[]): ToolClassification {
+  const builtin = new Map<string, ToolGroupInfo>()
+  const plugins = new Map<string, ToolGroupInfo>()
+  const groupOf = new Map<string, string>()
+  for (const name of names) {
+    const builtinGroup = builtinGroupOf(name)
     if (builtinGroup !== null) {
-      push(builtin, builtinGroup, null, null, tool)
+      const info = builtin.get(builtinGroup) ?? groupInfo('builtin', builtinGroup, null, BUILTIN_LABELS[builtinGroup] ?? null)
+      builtin.set(builtinGroup, info)
+      groupOf.set(name, info.id)
       continue
     }
-    const plugin = pluginGroupOf(tool.name)
-    push(plugins, plugin.id, plugin.label, plugin.labelKey, tool)
+    const plugin = pluginGroupOf(name)
+    const info = plugins.get(plugin.id) ?? groupInfo('plugin', plugin.id, plugin.label, plugin.labelKey)
+    plugins.set(plugin.id, info)
+    groupOf.set(name, info.id)
   }
   const builtinGroups = BUILTIN_ORDER
     .filter(id => builtin.has(id))
-    .map(id => ({ id, labelKey: BUILTIN_LABELS[id], tools: builtin.get(id).tools }))
+    .map(id => builtin.get(id))
+    .filter((group): group is ToolGroupInfo => group !== undefined)
   const pluginGroups = [...plugins.values()].sort((left, right) => {
     if (left.label === null) return 1
     if (right.label === null) return -1
     return left.label.localeCompare(right.label)
   })
-  return { builtin: builtinGroups, plugins: pluginGroups }
+  return { groups: [...builtinGroups, ...pluginGroups], groupOf }
 }

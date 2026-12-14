@@ -1,9 +1,11 @@
+import { sameList } from '../utils.js'
+
 /**
  * Poll the Host surface until one write is observed or the deadline passes.
  * A config write may still race the answer, so the reloaded Host state — not
  * the promise — decides whether the write landed.
  */
-async function pollSave(options) {
+export async function pollSave(options) {
   const { alive, loadCatalog, saveTools, updated, onCatalog, onPatterns, onDisabled } = options
   let outcome = null
   Promise.resolve()
