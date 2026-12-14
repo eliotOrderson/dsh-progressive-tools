@@ -38,6 +38,11 @@ All notable changes to this project are documented here. The format follows
 - The three-state management control uses a roving tab stop and
   Arrow/Home/End keys.
 
+- A `tool_search` status listing no longer repeats the tool name for a
+  single-tool family whose id is that name (`x_search`, `apply_patch`, and
+  similar automatic groups): the family line already names the member, so the
+  listing prints it once. The canonical `groups` value is unchanged.
+
 - The built-in function groups recognize the shipped DSH tools that are
   deferred by default (`cua`, `lsp`, the `cordis_*` verbs, and the
   job/terminal/session families), and known plugin families include the

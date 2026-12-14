@@ -144,6 +144,23 @@ describe('search text rendering', () => {
     expect(text).not.toMatch(/estimate|token/i)
   })
 
+  it('does not repeat a family id that is also its only member', () => {
+    const text = renderSearchText({
+      action: 'status',
+      matches: [],
+      groups: [
+        { id: 'x_search', description: 'Search X posts.', tools: ['x_search'] },
+        { id: 'web', description: 'Web tools', tools: ['web_fetch'] },
+      ],
+    })
+    expect(text).toBe([
+      'catalog: 2 tools in 2 families',
+      'x_search — Search X posts.',
+      'web — Web tools',
+      '  web_fetch',
+    ].join('\n'))
+  })
+
   it('documents every family marker the renderer emits', () => {
     const text = renderSearchText({
       action: 'search',

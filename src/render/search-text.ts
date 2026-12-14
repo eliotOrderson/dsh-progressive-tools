@@ -104,7 +104,11 @@ function renderStatus(value: Record<string, unknown>): string {
     const description = oneLine(group.description, GROUP_DESCRIPTION_LIMIT)
     const members = Array.isArray(group.tools) ? group.tools.filter(name => typeof name === 'string') : []
     lines.push(`${id}${description === undefined ? '' : ` — ${description}`}`)
-    if (members.length > 0) lines.push(`  ${members.join(', ')}`)
+    // An automatic single-tool family is named after its tool; the family line
+    // already names the member, so repeating it would read as a second tool.
+    if (members.length > 0 && !(members.length === 1 && members[0] === id)) {
+      lines.push(`  ${members.join(', ')}`)
+    }
   }
   return lines.join('\n')
 }
