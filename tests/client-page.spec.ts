@@ -149,6 +149,7 @@ function setupPage(
   let registration: { options: Record<string, unknown>; component: (props: unknown) => unknown } | undefined
   const ctx = {
     effect: (effect: () => unknown) => effect(),
+    inject: () => {},
     locale: {
       register: (_ns: string, dictionaries: Record<string, Record<string, string>>) => {
         Object.assign(localeDictionaries, dictionaries)
@@ -199,7 +200,11 @@ function setupPage(
   return { module, runtime, registration, writes, localeDictionaries }
 }
 
-async function renderPage(registration: { options: Record<string, unknown>; component: (props: unknown) => unknown }, runtime: Runtime) {
+async function renderPage(
+  registration: { options: Record<string, unknown>; component: (props: unknown) => unknown },
+  runtime: Runtime,
+  openPending = true,
+) {
   const injected = (registration.options.inject as () => Record<string, unknown>)()
   const props = { ...injected, view: 'page' }
   let tree: unknown
@@ -209,6 +214,14 @@ async function renderPage(registration: { options: Record<string, unknown>; comp
     await new Promise(resolve => setTimeout(resolve, 0))
     runtime.reset()
     tree = registration.component(props)
+  }
+  if (openPending) {
+    const toggle = findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]
+    if (toggle?.props['aria-expanded'] === false) {
+      ;(toggle.props.onClick as () => void)()
+      runtime.reset()
+      tree = registration.component(props)
+    }
   }
   return tree
 }
@@ -257,7 +270,27 @@ function clickState(tree: unknown, name: string, state: string): void {
 }
 
 function headingsOf(tree: unknown): string[] {
-  return findAll(tree, node => node.type === 'h4').map(node => texts(node).join(''))
+  return findAll(tree, node =>
+    node.props.className === 'dpt-section-heading' || node.props.className === 'dpt-catalog-heading').map(node => {
+    const title = findAll(node, child => child.props.className === 'dpt-catalog-title')[0]
+    const count = findAll(node, child => child.props.className === 'dpt-catalog-number')[0]
+    if (title !== undefined && count !== undefined) {
+      return `${texts(title).join('')} ${texts(count).join('')}`
+    }
+    return texts(node).join('')
+  })
+}
+
+function sectionCountsOf(tree: unknown): string[] {
+  return findAll(tree, node =>
+    node.props.className === 'dpt-section-count' || node.props.className === 'dpt-catalog-number')
+    .map(node => texts(node).join(''))
+}
+
+function overviewItemsOf(tree: unknown): string[] {
+  const overview = findAll(tree, node => node.props.className === 'dpt-overview')[0]
+  if (overview === undefined) throw new Error('overview missing')
+  return findAll(overview, node => node.props.className === 'dpt-overview-item').map(node => texts(node).join(''))
 }
 
 describe('management page client', () => {
@@ -269,10 +302,29 @@ describe('management page client', () => {
     expect(registration.options.locale).toBe('progressiveTools')
   })
 
-  it('splits tools into enabled, not-enabled, and disabled groups', async () => {
+  it('splits tools into enabled, deferred, and disabled groups', async () => {
     const { registration, runtime } = setupPage()
     let tree = await renderPage(registration, runtime)
-    expect(headingsOf(tree)).toEqual(['Enabled (2)', 'Not enabled (1)', 'Disabled (0)'])
+    expect(headingsOf(tree)).toEqual(['Enabled 2', 'Deferred catalog 1', 'Disabled 0'])
+    expect(sectionCountsOf(tree)).toEqual(['2', '1', '0'])
+    expect(overviewItemsOf(tree)).toEqual(['Enabled 2', 'Deferred 1', 'Disabled 0'])
+    const catalog = findAll(tree, node => node.props.className === 'dpt-catalog')[0]
+    expect(catalog).toBeDefined()
+    expect(texts(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-title')[0] ?? {}).join('')).toBe('Deferred catalog')
+    expect(texts(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-description')[0] ?? {}).join(''))
+      .toBe('Kept out of each request; found and called on demand')
+    expect(texts(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-unit')[0] ?? {}).join('')).toBe('tool')
+    const toggle = findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-toggle')[0]
+    const description = findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-description')[0]
+    expect(toggle?.props['aria-describedby']).toBe(description?.props.id)
+    expect(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-ruler-group')).toHaveLength(1)
+    expect(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-ruler-tick')).toHaveLength(1)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]?.props['aria-label'])
+      .toBe('Collapse Deferred catalog (1)')
+    const overview = findAll(tree, node => node.props.className === 'dpt-overview')[0]
+    const track = findAll(overview ?? {}, node => node.props.className === 'dpt-overview-track')[0]
+    expect(findAll(track ?? {}, node => node.props['data-state'] !== undefined).map(node => node.props['data-state']))
+      .toEqual(['enabled', 'pending'])
     tree = expandAllGroups(registration, runtime, tree)
     expect(stateControls(tree).map(node => node.props['data-tool'])).toEqual([
       'tool_search',
@@ -285,6 +337,61 @@ describe('management page client', () => {
     const search = controlOf(tree, 'tool_search')
     expect(search?.props['aria-label']).toBe('Set the state of tool_search')
     expect(findAll(search, node => node.props.disabled === true)).toHaveLength(3)
+    const deferred = findAll(controlOf(tree, 'bash') ?? {}, node =>
+      node.props.role === 'radio' && node.props['data-state'] === 'pending')[0]
+    expect(texts(deferred ?? {}).join('')).toBe('Deferred')
+  })
+
+  it('starts with the deferred catalog collapsed', async () => {
+    const { registration, runtime } = setupPage()
+    const tree = await renderPage(registration, runtime, false)
+    const toggle = findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]
+    expect(toggle?.props['aria-expanded']).toBe(false)
+    expect(toggle?.props['aria-label']).toBe('Expand Deferred catalog (1)')
+    const catalog = findAll(tree, node => node.props.className === 'dpt-catalog')[0]
+    expect(texts(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-title')[0] ?? {}).join(''))
+      .toBe('Deferred catalog')
+    expect(texts(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-number')[0] ?? {}).join('')).toBe('1')
+    expect(texts(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-unit')[0] ?? {}).join('')).toBe('tool')
+    expect(texts(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-description')[0] ?? {}).join(''))
+      .toBe('Kept out of each request; found and called on demand')
+    expect(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-ruler-tick')).toHaveLength(1)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-body')).toHaveLength(0)
+    expect(findAll(tree, node => node.props['aria-controls'] === 'dpt-pending-tools')).toHaveLength(0)
+    expect(groupToggles(tree)).toHaveLength(0)
+    expect(findAll(tree, node => node.props.className === 'dpt-section-toggle').map(node => node.props['aria-expanded']))
+      .toEqual([true])
+    expect(findAll(tree, node => node.props['aria-controls'] === 'dpt-disabled-tools')).toHaveLength(0)
+    expect(texts(tree).join(' ')).not.toContain('Tool count:')
+  })
+
+  it('keeps page rows at content height', () => {
+    const css = readFileSync(new URL('../src/ui/styles/styles.css', import.meta.url), 'utf8')
+    const root = css.match(/\.dpt-root\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(root).toMatch(/grid-auto-rows:\s*max-content;/)
+  })
+
+  it('hides disabled tool descriptions', () => {
+    const css = readFileSync(new URL('../src/ui/styles/styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.dpt-section\[data-tone='disabled'\]\s+\.dpt-row-meta\s*\{[^}]*display:\s*none;/)
+  })
+
+  it('matches the catalog disclosure direction and reduced-motion handling to the other toggles', () => {
+    const css = readFileSync(new URL('../src/ui/styles/styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.dpt-catalog-chevron svg\s*\{[^}]*transform:\s*rotate\(0\);/)
+    expect(css).toMatch(/\.dpt-catalog-toggle\[aria-expanded='true'\]\s+\.dpt-catalog-chevron svg\s*\{[^}]*transform:\s*rotate\(90deg\);/)
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.dpt-catalog-chevron svg/s)
+  })
+
+  it('keeps the disabled section inside the deferred catalog', async () => {
+    const { registration, runtime } = setupPage()
+    const tree = await renderPage(registration, runtime)
+    const catalog = findAll(tree, node => node.props.className === 'dpt-catalog')[0]
+    const body = findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-body')[0]
+    expect(body).toBeDefined()
+    expect(findAll(body ?? {}, node => node.props['aria-controls'] === 'dpt-disabled-tools')).toHaveLength(1)
+    expect(findAll(catalog ?? {}, node => node.props.className === 'dpt-catalog-heading')[0]?.type).toBe('h4')
+    expect(findAll(body ?? {}, node => node.props.className === 'dpt-section-heading')[0]?.type).toBe('h5')
   })
 
   it('groups built-in tools by function and plugin tools by plugin', async () => {
@@ -305,17 +412,21 @@ describe('management page client', () => {
       patterns: ['read'],
     })
     const tree = await renderPage(registration, runtime)
-    const sources = findAll(tree, node => node.type === 'h5').map(node => texts(node).join(''))
+    const sources = findAll(tree, node => node.props.className === 'dpt-source-title').map(node => texts(node).join(''))
     expect(sources).toEqual(['DSH built-in', 'Plugins'])
+    const rulerGroups = findAll(tree, node => node.props.className === 'dpt-catalog-ruler-group')
+    expect(rulerGroups.map(group =>
+      findAll(group, node => node.props.className === 'dpt-catalog-ruler-tick').length))
+      .toEqual([2, 1, 2, 1, 1, 1])
     expect(texts(tree).join(' ')).not.toContain('grouped by function')
     const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
     expect(groups).toEqual([
-      'Files & directories (2)',
-      'Shell & terminal (1)',
-      'Web (2)',
-      'IDE Bridge (1)',
-      'Task Board (1)',
-      'Web Search Extend (1)',
+      'Files & directories 2',
+      'Shell & terminal 1',
+      'Web 2',
+      'IDE Bridge 1',
+      'Task Board 1',
+      'Web Search Extend 1',
     ])
     const expanded = expandAllGroups(registration, runtime, tree)
     expect(stateControls(expanded).map(node => node.props['data-tool'])).toEqual([
@@ -362,16 +473,16 @@ describe('management page client', () => {
     const tree = await renderPage(registration, runtime)
     const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
     expect(groups).toEqual([
-      'Files & directories (2)',
-      'Shell & terminal (2)',
-      'Agents & collaboration (2)',
-      'Sessions & history (2)',
-      'Workflow & automation (1)',
-      'Interaction & display (2)',
-      'Tools & skills (4)',
-      'Acme (1)',
-      'IDE Bridge (1)',
-      'Web & X Search (2)',
+      'Files & directories 2',
+      'Shell & terminal 2',
+      'Agents & collaboration 2',
+      'Sessions & history 2',
+      'Workflow & automation 1',
+      'Interaction & display 2',
+      'Tools & skills 4',
+      'Acme 1',
+      'IDE Bridge 1',
+      'Web & X Search 2',
     ])
   })
 
@@ -390,7 +501,7 @@ describe('management page client', () => {
     })
     const tree = await renderPage(registration, runtime)
     const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
-    expect(groups).toEqual(['Get Config (1)', 'Get User (2)', 'List Issues (1)', 'Other plugins (1)'])
+    expect(groups).toEqual(['Get Config 1', 'Get User 2', 'List Issues 1', 'Other plugins 1'])
     const expanded = expandAllGroups(registration, runtime, tree)
     expect(stateControls(expanded).map(node => node.props['data-tool'])).toEqual([
       'read',
@@ -418,13 +529,13 @@ describe('management page client', () => {
     }, undefined, false, 'zh')
     const tree = await renderPage(registration, runtime)
     const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
-    expect(groups).toEqual(['Acme (1)', 'IDE 桥接 (1)', '任务看板 (1)', '网页与 X 搜索 (2)', '其他插件 (1)'])
+    expect(groups).toEqual(['Acme 1', 'IDE 桥接 1', '任务看板 1', '网页与 X 搜索 2', '其他插件 1'])
   })
 
   it('keeps pending tools actionable when an older host omits group metadata', async () => {
     const { registration, runtime } = setupPage({}, undefined, false, 'en', true)
     let tree = await renderPage(registration, runtime)
-    expect(headingsOf(tree)).toEqual(['Enabled (2)', 'Not enabled (1)', 'Disabled (0)'])
+    expect(headingsOf(tree)).toEqual(['Enabled 2', 'Deferred catalog 1', 'Disabled 0'])
     tree = expandAllGroups(registration, runtime, tree)
     expect(stateControls(tree).map(node => node.props['data-tool'])).toEqual([
       'tool_search',
@@ -432,16 +543,21 @@ describe('management page client', () => {
       'bash',
     ])
     expect(findAll(tree, node => node.type === 'h6').map(node => texts(node).join('')))
-      .toEqual(['Other plugins (1)'])
+      .toEqual(['Other plugins 1'])
   })
 
   it('renders empty sections without groups', async () => {
     const { registration, runtime } = setupPage({ tools: [], patterns: [], disabled: [] })
     const tree = await renderPage(registration, runtime)
     expect(findAll(tree, node => node.type === 'h6')).toHaveLength(0)
+    expect(overviewItemsOf(tree)).toEqual(['Enabled 0', 'Deferred 0', 'Disabled 0'])
+    const track = findAll(tree, node => node.props.className === 'dpt-overview-track')[0]
+    expect(track).toBeDefined()
+    expect(findAll(track ?? {}, node => node.props['data-state'] !== undefined)).toHaveLength(0)
     const text = texts(tree).join(' ')
     expect(text).toContain('No tools are enabled.')
-    expect(text).toContain('Every tool is enabled.')
+    expect(text).toContain('No tools are deferred.')
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-ruler-group')).toHaveLength(0)
     expect(text).toContain('No tools are disabled.')
   })
 
@@ -458,7 +574,7 @@ describe('management page client', () => {
     })
     const tree = await renderPage(registration, runtime)
     const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
-    expect(groups).toEqual(['Acme (2)', 'Other plugins (1)'])
+    expect(groups).toEqual(['Acme 2', 'Other plugins 1'])
     const expanded = expandAllGroups(registration, runtime, tree)
     expect(stateControls(expanded).map(node => node.props['data-tool'])).toEqual([
       'read',
@@ -470,21 +586,39 @@ describe('management page client', () => {
 
   it('expands and collapses each section and pending group', async () => {
     const { registration, runtime } = setupPage()
-    let tree = await renderPage(registration, runtime)
+    let tree = await renderPage(registration, runtime, false)
     const heading = (id: string) => {
       const index = id === 'dpt-enabled-tools' ? 0 : id === 'dpt-pending-tools' ? 1 : 2
-      const toggle = findAll(tree, node => node.props.className === 'dpt-section-toggle')[index]
+      const toggle = findAll(tree, node =>
+        node.props.className === 'dpt-section-toggle' || node.props.className === 'dpt-catalog-toggle')[index]
       if (toggle === undefined) throw new Error(`${id} toggle missing`)
       return toggle
     }
     expect(heading('dpt-enabled-tools').props['aria-expanded']).toBe(true)
     expect(heading('dpt-enabled-tools').props['aria-controls']).toBe('dpt-enabled-tools')
+    expect(heading('dpt-pending-tools').props['aria-expanded']).toBe(false)
+    expect(heading('dpt-pending-tools').props['aria-controls']).toBeUndefined()
+    expect(findAll(tree, node => node.props['aria-controls'] === 'dpt-disabled-tools')).toHaveLength(0)
+    expect(groupToggles(tree)).toHaveLength(0)
+    expect(stateControls(tree).map(node => node.props['data-tool'])).toEqual(['tool_search', 'read'])
+
+    ;(heading('dpt-pending-tools').props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
     expect(heading('dpt-pending-tools').props['aria-expanded']).toBe(true)
     expect(heading('dpt-pending-tools').props['aria-controls']).toBe('dpt-pending-tools')
     expect(heading('dpt-disabled-tools').props['aria-expanded']).toBe(true)
     expect(heading('dpt-disabled-tools').props['aria-controls']).toBe('dpt-disabled-tools')
-    expect(groupToggles(tree).every(node => node.props['aria-expanded'] === false)).toBe(true)
+    expect(groupToggles(tree)).toHaveLength(1)
+    expect(groupToggles(tree)[0]?.props['aria-expanded']).toBe(false)
     expect(stateControls(tree).map(node => node.props['data-tool'])).toEqual(['tool_search', 'read'])
+
+    ;(heading('dpt-disabled-tools').props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    expect(heading('dpt-disabled-tools').props['aria-expanded']).toBe(false)
+    expect(findAll(tree, node => node.props['aria-controls'] === 'dpt-disabled-tools')).toHaveLength(0)
+    ;(heading('dpt-disabled-tools').props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    expect(heading('dpt-disabled-tools').props['aria-expanded']).toBe(true)
 
     ;(heading('dpt-enabled-tools').props.onClick as () => void)()
     tree = renderAgain(registration, runtime)
@@ -534,7 +668,7 @@ describe('management page client', () => {
     })
     let tree = await renderPage(registration, runtime)
     let groups = groupToggles(tree)
-    expect(groups.map(node => texts(node).join(''))).toEqual(['Files & directories (2)', 'Shell & terminal (1)'])
+    expect(groups.map(node => texts(node).join(''))).toEqual(['Files & directories 2', 'Shell & terminal 1'])
     expect(groups.every(node => node.props['aria-expanded'] === false)).toBe(true)
     expect(stateControls(tree)).toHaveLength(1)
 
@@ -585,13 +719,23 @@ describe('management page client', () => {
     expect(writes).toEqual([{ visible: ['read', 'bash'], disabled: [] }])
   })
 
+  it('saves without a transient status line', async () => {
+    const { registration, runtime, writes } = setupPage()
+    const tree = await renderPage(registration, runtime)
+    clickState(tree, 'read', 'pending')
+    expect(findAll(renderAgain(registration, runtime), node => node.props.role === 'status')).toHaveLength(0)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(findAll(renderAgain(registration, runtime), node => node.props.role === 'status')).toHaveLength(0)
+    expect(writes).toEqual([{ visible: [], disabled: [] }])
+  })
+
   it('moves a tool to the disabled group and back to pending', async () => {
     const { registration, runtime, writes } = setupPage()
     let tree = expandAllGroups(registration, runtime, await renderPage(registration, runtime))
     clickState(tree, 'bash', 'disabled')
     await new Promise(resolve => setTimeout(resolve, 300))
     tree = renderAgain(registration, runtime)
-    expect(headingsOf(tree)).toEqual(['Enabled (2)', 'Not enabled (0)', 'Disabled (1)'])
+    expect(headingsOf(tree)).toEqual(['Enabled 2', 'Deferred catalog 0', 'Disabled 1'])
     expect(stateOf(tree, 'bash')).toBe('disabled')
     expect(writes).toEqual([{ visible: ['read'], disabled: ['bash'] }])
 
@@ -605,7 +749,7 @@ describe('management page client', () => {
   it('does not let a wildcard resurrect a disabled tool', async () => {
     const { registration, runtime, writes } = setupPage({ patterns: ['*'] })
     let tree = await renderPage(registration, runtime)
-    expect(headingsOf(tree)).toEqual(['Enabled (3)', 'Not enabled (0)', 'Disabled (0)'])
+    expect(headingsOf(tree)).toEqual(['Enabled 3', 'Deferred catalog 0', 'Disabled 0'])
     clickState(tree, 'bash', 'disabled')
     await new Promise(resolve => setTimeout(resolve, 300))
     tree = renderAgain(registration, runtime)
@@ -684,7 +828,7 @@ describe('management page client', () => {
     expect(findAll(next, node => node.props.role === 'alert')).toHaveLength(1)
     const expanded = expandAllGroups(registration, runtime, next)
     expect(stateOf(expanded, 'bash')).toBe('pending')
-    expect(headingsOf(next)).toEqual(['Enabled (2)', 'Not enabled (1)', 'Disabled (0)'])
+    expect(headingsOf(next)).toEqual(['Enabled 2', 'Deferred catalog 1', 'Disabled 0'])
     expect(writes[0]).toEqual({ visible: ['read'], disabled: ['bash'] })
   })
 
@@ -723,9 +867,9 @@ describe('management page client', () => {
     let tree = await renderPage(registration, runtime)
     clickState(tree, 'read', 'pending')
     tree = renderAgain(registration, runtime)
-    expect(headingsOf(tree)).toEqual(['Enabled (1)', 'Not enabled (2)', 'Disabled (0)'])
+    expect(headingsOf(tree)).toEqual(['Enabled 1', 'Deferred catalog 2', 'Disabled 0'])
     const groups = findAll(tree, node => node.type === 'h6').map(node => texts(node).join(''))
-    expect(groups).toEqual(['Files & directories (1)', 'Shell & terminal (1)'])
+    expect(groups).toEqual(['Files & directories 1', 'Shell & terminal 1'])
   })
 
   it('does not resurrect a tool moved to the pending state', async () => {

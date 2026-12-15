@@ -212,20 +212,26 @@ in `dynamic` mode), and any config edit changes prompt bytes once. See
 
 ## Manage tools in the plugin page
 
-Open **Plugins**, then this plugin's entry. The page lists every tool of the
-current composition, including tools an agent preset mounts per agent, under
-**Enabled**, **Not enabled**, and **Disabled**. Each row writes `alwaysVisible`
-and `disabledTools` through the profile's configuration editor:
+Open **Plugins**, then this plugin's entry. This page edits global configuration
+for every session. It lists every tool of the current composition, including
+tools an agent preset mounts per agent, under **Enabled**, **Deferred**, and
+**Disabled**. Each row writes `alwaysVisible` and `disabledTools` through the
+profile's configuration editor:
 
 - **Enabled**: the definition is in every request and the tool is called directly.
-- **Not enabled**: the tool moves to the on-demand catalog, where `tool_search`
+- **Deferred**: the tool moves to the deferred catalog, where `tool_search`
   finds it and `tool_dispatch` calls it.
 - **Disabled**: the tool leaves every model-facing path; the next two sections
   list exactly which paths and which tools this state accepts.
 
-Not-enabled tools are grouped by function for DSH's own tools and by plugin for
-tools that plugins inject; all three sections and every pending subgroup
-collapse independently, and subgroups start collapsed.
+Deferred tools are grouped by function for DSH's own tools and by plugin for
+tools that plugins inject. The enabled section stays separate, while the
+deferred catalog card contains both those deferred groups and the disabled
+subsection. The card, its subgroups, and the disabled subsection collapse
+independently; the card and its subgroups start collapsed. A category tick ruler
+inside the card tracks the deferred groups, and the compact distribution strip
+above the sections summarizes the enabled, deferred, and disabled counts for the
+current view.
 
 ### Which tools can be disabled
 
@@ -244,7 +250,7 @@ list it, and the config resolver drops it from `disabledTools`.
 
 Every other row — DSH built-ins, global tools, and tools a preset or plugin
 mounts on an ancestor scope — can move to **Disabled**. A row already in
-**Enabled** or **Not enabled** can be disabled from the same control. With
+**Enabled** or **Deferred** can be disabled from the same control. With
 `autoloadMaxTools` positive, autoload supplies the remaining tools and the page
 locks every state control; turn it off to change a state. Disabled entries stay
 disabled while autoload is on.
@@ -282,6 +288,48 @@ rejects calls, while a new session sees nothing. The state applies on the next
 request without a restart and may reset the provider prefix cache once, like any
 other composition edit.
 
+## Customize tools for one session
+
+The right sidebar's **Tool selection** entry opens the same three-state list for
+one session. It inherits the global surface, then overlays explicit choices for
+individual tools; it does not edit global configuration. The page uses the same
+catalog search and grouping; the deferred catalog card, its subgroups, and the
+nested disabled subsection behave as on the global page, and every change is
+scoped to the session that opened it. A search query temporarily opens the
+catalog and its subgroups and locks the catalog, section, and subgroup toggles;
+clearing it restores the previous expansion.
+
+- A compact distribution strip summarizes the current enabled, deferred, and
+  disabled counts; the deferred tools and the disabled subsection are collected
+  in a catalog card. The session summary stays in place while the session is
+  fully inheriting the global configuration, so the first edit does not move the
+  list down.
+- **Enabled**, **Deferred**, and **Disabled** have the same meaning as above,
+  but only within this session. A session can defer a tool that global autoload
+  promoted, or enable a globally disabled tool; other sessions keep their
+  inherited state.
+- A session choice never overrides a fixed plugin tool or an agent-scope tool.
+  Those rows stay locked. Global configuration fields other than tool states
+  remain global.
+- **Use global** removes one tool's session choice, and **Reset all to global**
+  removes every session choice. Unoverridden tools follow the global
+  configuration again.
+- Choices persist as plugin-owned records in that session's log. They survive
+  resume, and a forked session inherits the choices recorded at its fork point;
+  another session never sees them. Removing the plugin leaves those records
+  inert, so sessions fall back to global configuration.
+- Search uses the same ranking as `tool_search` and expands matching groups
+  while a query is present. Clearing the search returns to the grouped list.
+- A session choice takes effect the next time that session prepares its tool
+  surface. Like a global edit, it may reset that session's provider prefix cache
+  once, without changing another session's prefix.
+
+If saved choices refer to tools that are fixed or unavailable in this session,
+the page notes the count and keeps them out of the rows; **Reset all to global**
+clears them. The reachability caveats above apply here too: a session choice is
+not an authorization boundary, and schemas or search results already in the
+conversation's history cannot be erased.
+
 ## Security model
 
 - Stable mode narrows the agent-scoped tool view with `tools.restrict()`; the
@@ -289,6 +337,9 @@ other composition edit.
 - `disabledTools` removes names from the direct surface, the deferred catalog,
   the capability summary, and that tool's prompt guidance; the monotonic guard
   also denies a direct disabled name. Fixed and agent-scope tools are exempt.
+- Per-session choices overlay the same rules for one agent and live in the
+  session log; they cannot change global configuration, another session, or a
+  fixed or agent-scope tool.
 - A monotonic guard denies direct calls to deferred names and allows only
   dispatcher-owned nested execution trees.
 - `tool_dispatch` re-enters the ordinary pipeline with the original agent,

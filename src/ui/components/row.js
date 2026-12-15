@@ -14,14 +14,26 @@ function fixedHint(tool, t) {
   return t('fixedHint')
 }
 
-export function ToolRow({ tool, state, busy, t, onState, autoload }) {
+export function ToolRow({ tool, state, busy, t, onState, autoload, onReset }) {
   const description = typeof tool.description === 'string' ? tool.description : ''
   return h('li', { className: CLASSES.row },
     h('span', { className: CLASSES.rowText },
       h('span', { className: CLASSES.rowName },
-        tool.name,
-        tool.fixed ? h('span', { className: CLASSES.chip }, fixedLabel(tool, t)) : null),
-      description === '' ? null : h('span', { className: CLASSES.rowMeta, title: description }, description)),
+        h('span', { className: CLASSES.rowNameText }, tool.name),
+        tool.fixed ? h('span', { className: CLASSES.chip, 'data-kind': 'fixed' }, fixedLabel(tool, t)) : null,
+        !tool.fixed && tool.override !== null && tool.override !== undefined
+          ? h('span', { className: CLASSES.chip, 'data-kind': 'session' }, t('sessionOnly'))
+          : null),
+      description === '' ? null : h('span', { className: CLASSES.rowMeta, title: description }, description),
+      !tool.fixed && onReset !== undefined && tool.override !== null && tool.override !== undefined
+        ? h('button', {
+          type: 'button',
+          className: CLASSES.reset,
+          'aria-label': `${t('sessionReset')} (${tool.name})`,
+          disabled: busy,
+          onClick: () => onReset(tool),
+        }, t('sessionReset'))
+        : null),
     h(ToolStateControl, {
       name: tool.name,
       state,

@@ -21,6 +21,7 @@ import {
 import { activateGroups, createProgressiveState, restoreSnapshot, touchTool } from './progressive.js'
 import type { ProgressiveState } from './progressive.js'
 import type { Runtime } from './install.js'
+import type { SessionToolOverride } from '../shared/session.js'
 
 export interface AgentState {
   readonly agent: Agent
@@ -36,9 +37,11 @@ export interface AgentState {
   stableCandidates: ReadonlySet<string> | undefined
   /** `alwaysVisible` the cached stable surface was derived from. */
   patterns: readonly string[]
-  /** `disabledTools` the cached catalog and restriction were derived from. */
+  /** `disabledTools` the global cache and restriction were derived from. */
   disabled: readonly string[]
-  /** Disabled names that are safely hidden: fixed and agent-scope names are excluded. */
+  /** Explicit choices for this session, cached from the session log. */
+  overrides: readonly SessionToolOverride[]
+  /** Effective disabled names: fixed and agent-scope names are excluded. */
   disabledNames: ReadonlySet<string>
   catalogDirty: boolean
   restored: boolean
@@ -81,6 +84,7 @@ export function ensureState(runtime: Runtime, agent: Agent): AgentState {
     stableCandidates: undefined,
     patterns: [...runtime.config.alwaysVisible],
     disabled: [...runtime.config.disabledTools],
+    overrides: [...runtime.readSessionOverrides(agent).tools],
     disabledNames: new Set(),
     catalogDirty: true,
     restored: false,

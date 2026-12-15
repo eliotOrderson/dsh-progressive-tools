@@ -1,4 +1,6 @@
+export { ToolCatalog } from './catalog.js'
 export { ToolStateControl } from './control.js'
 export { ToolGroup } from './group.js'
+export { ToolOverview } from './overview.js'
 export { ToolRow } from './row.js'
 export { ToolSection } from './section.js'

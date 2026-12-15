@@ -7,9 +7,11 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { buildCatalog } from '../catalog/build.js'
-import { matchesToolName, samePatterns } from '../config/patterns.js'
-import { fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
+import { samePatterns } from '../config/patterns.js'
+import { baseSurfaceNames, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
 import { cloneSchemas } from '../protocol/events.js'
+import { resolveSessionSurface } from '../shared/session-surface.js'
+import { sameOverrides } from '../shared/session.js'
 import { ensureState, restoreFromEvents } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
 import { expireGroups, restoreSnapshot, snapshotState } from './progressive.js'
@@ -51,32 +53,43 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
   disposeRestriction(runtime, state)
   const ownNames = ownScopedNames(runtime, state.agent)
   const schemas = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
-  if (state.stableNames === undefined) {
+  if (state.stableCandidates === undefined) {
     const surface = stableSurfaceNames(schemas, config)
-    // Freeze what would have been direct without disabled entries. A later
-    // disabled-only edit filters this set instead of rescanning live schemas,
-    // so a tool registered after the first assembly cannot be promoted.
+    // Freeze the global direct candidates before any session choices. A later
+    // global disabled-only edit filters this set instead of rescanning live
+    // schemas, so a tool registered after the first assembly cannot become
+    // directly visible without an explicit session choice.
     state.stableCandidates = new Set([
       ...surface,
       ...stableSurfaceNames(schemas, { ...config, disabledTools: [] }),
     ])
-    state.stableNames = surface
     state.patterns = [...config.alwaysVisible]
-  } else {
-    const disabled = new Set(config.disabledTools)
-    const fixed = fixedSurfaceNames(config)
-    state.stableNames = new Set([...state.stableCandidates ?? state.stableNames]
-      .filter(name => !disabled.has(name) || ownNames.has(name) || fixed.has(name)))
   }
+  const fixed = fixedSurfaceNames(config)
+  const globalDisabled = new Set(config.disabledTools)
+  const baseEnabled = new Set([...state.stableCandidates].filter(name => !globalDisabled.has(name)))
+  for (const name of ownNames) baseEnabled.add(name)
+  const surface = resolveSessionSurface(
+    schemas
+      .filter(schema => schema.name !== 'run_code')
+      .map(schema => ({
+        name: schema.name,
+        fixed: fixed.has(schema.name) || ownNames.has(schema.name),
+        autoloadable: true,
+      })),
+    baseEnabled,
+    globalDisabled,
+    state.overrides,
+  )
+  const available = new Set(schemas.map(schema => schema.name))
+  state.stableNames = new Set([...surface.enabled].filter(name => available.has(name)))
   state.disabled = [...config.disabledTools]
-  for (const name of ownNames) {
-    if (name !== 'run_code') state.stableNames.add(name)
-  }
-  const disabled = new Set(config.disabledTools)
+  state.disabledNames = new Set([...surface.disabled]
+    .filter(name => available.has(name) && !ownNames.has(name) && !fixed.has(name)))
   const managed = schemas.filter(schema =>
     schema.name !== 'run_code'
     && !state.stableNames!.has(schema.name)
-    && !disabled.has(schema.name),
+    && !state.disabledNames.has(schema.name),
   )
   state.progressive.catalog = buildCatalog(managed, config.groups, config.charactersPerToken)
   // Discovered names deliberately survive registry refreshes (for example a
@@ -95,20 +108,31 @@ function rebuildDynamicCatalog(runtime: Runtime, state: AgentState): void {
   const ownNames = ownScopedNames(runtime, state.agent)
   const unrestricted = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
   const restrictable = unrestricted.filter(schema => !ownNames.has(schema.name))
-  const disabled = new Set(config.disabledTools)
-  const eagerNames = new Set(restrictable
-    .filter(schema => schema.name === config.toolName
-      || (!disabled.has(schema.name) && matchesToolName(schema.name, config.alwaysVisible)))
-    .map(schema => schema.name))
-  const managed = restrictable.filter(schema =>
-    !disabled.has(schema.name) && !eagerNames.has(schema.name),
+  const fixed = fixedSurfaceNames(config)
+  const globalDisabled = new Set(config.disabledTools)
+  const base = baseSurfaceNames(restrictable, config)
+  const surface = resolveSessionSurface(
+    restrictable.map(schema => ({
+      name: schema.name,
+      fixed: fixed.has(schema.name),
+      autoloadable: true,
+    })),
+    base,
+    globalDisabled,
+    state.overrides,
   )
-  state.progressive.catalog = buildCatalog(managed, config.groups, config.charactersPerToken)
+  const disabledNames = new Set([...surface.disabled]
+    .filter(name => restrictable.some(schema => schema.name === name)))
+  state.progressive.catalog = buildCatalog(
+    restrictable.filter(schema => !surface.enabled.has(schema.name) && !disabledNames.has(schema.name)),
+    config.groups,
+    config.charactersPerToken,
+  )
   state.restrictableNames = new Set(restrictable
-    .filter(schema => !disabled.has(schema.name))
+    .filter(schema => !disabledNames.has(schema.name))
     .map(schema => schema.name))
-  state.eagerNames = eagerNames
-  state.disabledNames = new Set([...disabled].filter(name => !ownNames.has(name) && !eagerNames.has(name)))
+  state.eagerNames = new Set(surface.enabled)
+  state.disabledNames = disabledNames
   if (state.restored) restoreSnapshot(state.progressive, previous)
   else {
     restoreFromEvents(runtime, state)
@@ -146,12 +170,15 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
 export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   runtime.refreshSurface()
   const state = ensureState(runtime, agent)
+  const currentOverrides = runtime.readSessionOverrides(agent).tools
   const patternsChanged = !samePatterns(state.patterns, runtime.config.alwaysVisible)
   const disabledChanged = !samePatterns(state.disabled, runtime.config.disabledTools)
+  const overridesChanged = !sameOverrides(state.overrides, currentOverrides)
   const previousGroups = new Set(state.progressive.catalog.groups.keys())
-  if (patternsChanged || disabledChanged) {
+  if (patternsChanged || disabledChanged || overridesChanged) {
     state.patterns = [...runtime.config.alwaysVisible]
     state.disabled = [...runtime.config.disabledTools]
+    if (overridesChanged) state.overrides = [...currentOverrides]
     if (patternsChanged) {
       state.stableNames = undefined
       state.stableCandidates = undefined
@@ -165,20 +192,24 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   // harmless summary; an empty family must disappear from the prompt.
   const groupsChanged = previousGroups.size !== state.progressive.catalog.groups.size
     || [...previousGroups].some(id => !state.progressive.catalog.groups.has(id))
-  if (patternsChanged || (disabledChanged && groupsChanged)) state.capabilityText = undefined
+  if (patternsChanged || overridesChanged || (disabledChanged && groupsChanged)) {
+    state.capabilityText = undefined
+  }
   if (rebuilt || state.restriction === undefined) installStableRestriction(runtime, state)
-  // Fixed and agent-scope names stay directly callable, so they are not denied.
-  state.disabledNames = new Set(state.disabled.filter(name => !state.stableNames?.has(name)))
   return state
 }
 
 export function prepareDynamicState(runtime: Runtime, agent: Agent, turn: number): AgentState {
   runtime.refreshSurface()
   const state = ensureState(runtime, agent)
+  const currentOverrides = runtime.readSessionOverrides(agent).tools
+  const overridesChanged = !sameOverrides(state.overrides, currentOverrides)
   if (!samePatterns(state.patterns, runtime.config.alwaysVisible)
-    || !samePatterns(state.disabled, runtime.config.disabledTools)) {
+    || !samePatterns(state.disabled, runtime.config.disabledTools)
+    || overridesChanged) {
     state.patterns = [...runtime.config.alwaysVisible]
     state.disabled = [...runtime.config.disabledTools]
+    if (overridesChanged) state.overrides = [...currentOverrides]
     state.catalogDirty = true
   }
   state.progressive.currentTurn = Math.max(state.progressive.currentTurn, turn)

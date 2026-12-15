@@ -16,7 +16,9 @@ earlier row's whole `config` object, so no package default can override a user
 setting. The plugin page updates `alwaysVisible` and `disabledTools` inside
 the profile row and keeps that row's other keys. Wildcard note: a hand-written
 profile row that sets only those fields drops other bundle-configured fields;
-the schema default then fills them.
+the schema default then fills them. Per-session tool choices are not a
+configuration layer; they are stored in the session log and overlay only the
+individual tool states described under [Per-session tool choices](#per-session-tool-choices).
 
 ## Runtime compatibility
 
@@ -194,11 +196,16 @@ character measurement, not a paid run.
 ## Manage tools from the plugin page
 
 The page lists the composition's tools in **enabled** (directly on the
-surface), **not enabled** (deferred), and **disabled**. Each row is a three-state
-control. Not-enabled tools are grouped by function for DSH's own tools and by
-plugin for tools that plugins inject; all three sections and every pending
-subgroup collapse independently, and subgroups start collapsed. The list unions
-the global registry with every scope in each live agent's chain.
+surface), **deferred**, and **disabled**. Each row is a three-state
+control. Deferred tools are grouped by function for DSH's own tools and by
+plugin for tools that plugins inject. The enabled section stays separate; the
+deferred catalog card contains the deferred groups and the disabled subsection.
+The card, its subgroups, and the disabled subsection collapse independently, and
+the card and its subgroups start collapsed. The list unions the global registry
+with every scope in each live agent's chain. A category tick ruler inside the
+card tracks the deferred groups; above the sections, a compact distribution
+strip summarizes the enabled, deferred, and disabled counts. Section and group
+counts sit at the right edge of the same rail.
 
 Tools registered in an agent's own scope cannot be restricted away, so the page
 marks them **agent scope** and locks their control: the host cannot keep their
@@ -214,6 +221,43 @@ exact names; a disabled name is never covered. `alwaysVisible` and
 `disabledTools` are volatile, so the running plugin adopts the lists without a
 restart and the next request assembles with the new surface; that one-time
 change invalidates the provider prefix cache, exactly like a hand edit.
+
+## Per-session tool choices
+
+The right sidebar's **Tool selection** page does not write this configuration.
+It stores exact-name choices in the session log and applies them after the
+global surface is computed, including after `alwaysVisible`, `disabledTools`,
+`mode`, `profile`, `autoloadMaxTools`, and fixed-tool rules. Each choice is
+**enabled** (direct), **deferred**, or **disabled**; the same
+surface-selection rules, search ranking, grouping, and disabled-name reachability
+apply inside that session. A session may defer a tool that global autoload
+promoted, or enable a globally disabled or deferred tool. Global fields and
+surfaces for other sessions are unchanged. The deferred catalog card, its
+nested disabled subsection, subgroup collapsing, and search behave as on the
+global page; a search query opens the catalog and its subgroups while it is
+present, locks the catalog, section, and subgroup toggles, and restores the
+previous expansion when it is cleared. The session summary line stays visible
+when no overrides exist and shows the inherited state; the distribution strip
+follows the filtered view like the section counts.
+
+Fixed plugin tools and tools registered in an agent's own scope remain locked.
+The session page offers no state for them, and a stored malformed or stale
+choice for such a name is ignored by the runtime. Forks copy the choice records
+present at the fork point. **Use global** removes one tool's choice; **Reset all
+to global** removes every choice, leaving unoverridden tools on the current
+global configuration. Removing the plugin leaves the plugin-owned records inert
+and the session follows global configuration again.
+
+Each page write appends a complete canonical choice list as a plugin record, and
+the last valid record wins, so an interrupted or older record cannot resurrect a
+stale combination. A choice takes effect the next time that session prepares its
+tool surface. It may change that session's provider prefix once, without
+changing another session. The page is available in both modes.
+
+Like the global disabled list, this is model reachability rather than an
+authorization boundary. A schema or search result already in the conversation's
+history cannot be erased, and programmatic callers outside the plugin's routing
+keep their own access.
 
 ## Disabled tools
 

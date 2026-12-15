@@ -27,8 +27,10 @@ executor. `pnpm run baseline` is a character measurement, not a paid task run.
 | `remaining.spec.ts` | Autoload, auto profile, `run_code` model budget, cancellation, deferred-protocol probe, offline arms |
 | `render.spec.ts` | Compact rendering: signatures, enums, nested and constrained schemas, repeat notes, budget notices, sentence cuts, truncation |
 | `shared.spec.ts` | Wildcard matching, surface selection and rewrites (including disabled and PTC autoload exclusions), and the host-owned tool classification metadata |
-| `remote.spec.ts` | Management-page catalog snapshot, disabled and fixed-reason projection, shared group metadata, mode-specific transport names, multi-scope union, live config provider, ignored-entry preservation, wildcard rejection, `setVisible`/`setTools` writes through the editor and missing-editor rejection |
-| `client-page.spec.ts` | Management-page registration, three-state controls, roving tab stop, host-provided grouping by function and plugin, legacy snapshot fallback, section and subgroup expand/collapse, pattern rewriting, disabled override, save failure/recovery (including the disabled list), autoload lock |
+| `remote.spec.ts` | Management-page catalog snapshot, disabled and fixed-reason projection, shared group metadata, mode-specific transport names, multi-scope union, live config provider, ignored-entry preservation, wildcard rejection, `setVisible`/`setTools`/session write method metadata, writes through the editor and missing-editor rejection |
+| `session-tools.spec.ts` | Session overlay rules, canonical choice records and malformed-record folding, projection validation and unload/remount, remote read/write validation and per-session serialization, runtime isolation, global inheritance, autoload deferral, fork copies, plugin unload/remount, stable and dynamic policy |
+| `client-page.spec.ts` | Management-page registration, three-state controls, roving tab stop, host-provided grouping by function and plugin, legacy snapshot fallback, collapsed deferred catalog with its nested disabled section and readable header, section and subgroup expand/collapse, disabled heading hierarchy, catalog description linkage, disclosure chevron/reduced-motion, pattern rewriting, disabled override, save failure/recovery (including the disabled list), autoload lock |
+| `session-page.spec.ts` | Right-sidebar tab and guide registration, stable injected callbacks, three-state sections, collapsed deferred catalog with its nested disabled section and subgroups, fixed-tool locks, search filtering, grouping, locking and expansion restore, autoload editability, hidden-choice notice, per-row reset labels, optimistic saves and failure rollback, per-tool and reset-all inheritance, projection updates, session-switch cancellation and stale-content hiding |
 | `docs.spec.ts` | Relative markdown links resolve, regression rows name live tests, changelog version matches `package.json` |
 
 ## Regression scenarios
@@ -49,12 +51,15 @@ Each symptom below appeared in a real session before it was fixed.
 | The prompt promises family discovery when the mode is `matched` | `plugin.spec.ts` › omits the family hint when family discovery is matched | Prompt claims match the active discovery mode |
 | The legend calls a sibling's schema unseen while it is in history | `render.spec.ts` › documents every family marker the renderer emits | The legend claims only what this result can show |
 | A state change saves but the row stays in the same group | `client-page.spec.ts` › moves a toggled tool between the groups without remounting | Groups derive from the live pattern list, not load-time catalog flags |
-| A long not-enabled list buries related tools | `client-page.spec.ts` › groups built-in tools by function and plugin tools by plugin | Built-in names map to a function and plugin name prefixes map to a family |
-| The pending list is still a wall of rows after grouping | `client-page.spec.ts` › expands and collapses each section and pending group | Pending subgroups start collapsed and toggle independently |
+| A long deferred list buries related tools | `client-page.spec.ts` › groups built-in tools by function and plugin tools by plugin | Built-in names map to a function and plugin name prefixes map to a family |
+| The deferred list is still a wall of rows after grouping | `client-page.spec.ts` › expands and collapses each section and pending group | Deferred subgroups start collapsed and toggle independently |
+| The deferred catalog card is compressed inside the scrolling session pane | `client-page.spec.ts` › keeps page rows at content height | Auto grid rows keep their content height instead of compressing to the pane |
+| Disabled tools drift outside the catalog card | `client-page.spec.ts` › keeps the disabled section inside the deferred catalog | The disabled section remains a nested subsection of the catalog card |
+| Search leaks hidden toggle state after the query clears | `session-page.spec.ts` › locks search results open and restores the collapsed catalog after clearing | Search forces results open, locks the toggles, and restores the prior expansion when cleared |
 | Two quick state changes bring a just-deferred tool back | `client-page.spec.ts` › does not resurrect a tool moved to the pending state | Pattern rewriting starts from the live list, never a stale snapshot |
 | A disabled tool still appears in search or dispatch | `plugin.spec.ts` › hides a disabled tool from the request, search, status, dispatch, and direct calls | Disabled names leave the direct surface and the deferred catalog |
 | A wildcard re-enables a disabled tool | `plugin.spec.ts` › lets disabled beat a wildcard on the runtime surface | Disabled names leave the request even under a matching pattern |
-| An older Host snapshot leaves the pending section empty | `client-page.spec.ts` › keeps pending tools actionable when an older host omits group metadata | Missing group metadata falls back to a visible group instead of dropping rows |
+| An older Host snapshot leaves the deferred section empty | `client-page.spec.ts` › keeps pending tools actionable when an older host omits group metadata | Missing group metadata falls back to a visible group instead of dropping rows |
 | A save reports success although the answer was lost | `client-page.spec.ts` › keeps the flip when the answer is lost but the write landed | Confirmation polls the reloaded Host state instead of trusting the RPC answer |
 
 These tests use the real `AgentLoop`, real scope binding (`createScope` plus
@@ -62,8 +67,10 @@ These tests use the real `AgentLoop`, real scope binding (`createScope` plus
 When adding a host-shape scenario, model the scope layering instead of
 registering everything globally. The PTC suite invokes the real registry
 bindings but does not launch an interpreter. The request suite intercepts
-streaming and needs no provider or credentials. CI runs the check on Node
-22.19.0 and 24.
+streaming and needs no provider or credentials. The browser page suites run the
+shipped `client.js` against a minimal hook fixture and fake slot, locale, session,
+and remote services; they do not render a real DOM or prove styling in a live
+profile. CI runs the check on Node 22.19.0 and 24.
 
 ## Manual deployment verification
 
@@ -71,8 +78,11 @@ After installing into a profile, run the deployment smoke test below: confirm
 `dsh --profile <name> --dump-config` contains one `dsh-progressive-tools` row, then
 in a fresh session search for an exact name, dispatch it, and confirm its usual
 approval policy applied. Verify an approval-denied call, malformed arguments,
-and restoration in a separate session. If the deployment uses PTC, exercise the
-real interpreter including cancellation and non-text results.
+and restoration in a separate session. Also open the right sidebar's Tool
+selection page, change a non-fixed tool, confirm another session and the global
+management page keep their states, then reset it to global. If the deployment
+uses PTC, exercise the real interpreter including cancellation and non-text
+results.
 
 ## Cache-hit reports
 

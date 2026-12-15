@@ -115,6 +115,9 @@ describe('catalog Remote', () => {
         { method: 'catalog', invocation: { kind: 'direct' } },
         { method: 'setVisible', invocation: { kind: 'direct' } },
         { method: 'setTools', invocation: { kind: 'direct' } },
+        { method: 'sessionCatalog', invocation: { kind: 'direct' } },
+        { method: 'setSessionTool', invocation: { kind: 'direct' } },
+        { method: 'clearSessionTools', invocation: { kind: 'direct' } },
       ],
     })
     expect(Reflect.get(remote as object, 'typertRemote')).toMatchObject({

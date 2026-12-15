@@ -19,6 +19,9 @@ whole schema.
 4. A caller cannot bypass discovery by naming a hidden tool directly.
 5. A name in `disabledTools` leaves the direct surface and the deferred catalog;
    fixed and agent-scope names are exempt because neither can be fully hidden.
+6. A per-session choice overlays the same rules for one agent only; it never
+   edits global configuration, leaks into another session, or overrides a fixed
+   or agent-scope tool.
 
 Only public Harness extension points are used: `ctx.systemPrompt.section()`,
 the `system-prompt/assemble` waterfall, `ctx.tools.restrict()`,
@@ -43,21 +46,44 @@ be restricted away, so they are always part of the stable surface and never
 enter the deferred catalog. In Code Mode and `both` mode the `tools:sdk`
 section is regenerated from the same names.
 
-The stable set never grows after the first assembly. `tools/change` marks the
-catalog dirty and the next prepare rebuilds the searchable catalog (from the
-unrestricted view), so a newly installed tool is discoverable in the same
-session without altering its prefix. The managed set also excludes
-`disabledTools`, so a disabled name is absent from search and `status`. A
+The global direct candidate set never grows after the first assembly.
+`tools/change` marks the catalog dirty and the next prepare rebuilds the
+searchable catalog (from the unrestricted view), so a newly installed tool is
+discoverable in the same session without altering its prefix. An explicit
+per-session choice is the exception that may promote a currently registered
+restrictable tool for that agent. The managed set also excludes
+`disabledTools`, so a disabled name is absent from search and `status`. A global
 disabled-only edit reuses the frozen surface candidates and filters out the new
-names; the stable-set derivation does not re-scan the live registry, so it
-cannot promote a tool registered after the first assembly. The capability summary stays frozen across
-that edit unless a family appears or disappears. A deliberate composition
+names; the stable-set derivation does not re-scan the live registry, so that
+edit does not make a tool registered after the first assembly directly visible
+on its own. The capability summary stays frozen across that edit unless a family
+appears or disappears. A deliberate composition
 change may alter the prefix once.
 
 `deferToolGuidance` removes a prompt section only when its name is an exact
 hidden-tool slot (`tool:<name>` or `tool:<name>:...`). A disabled tool's slot is
 removed regardless of that option; folding it into the search guidance would
 leave instructions for a tool that can never be searched.
+
+Per-session choices are applied after the global base is computed. The runtime
+folds the session's complete choice records into exact-name overrides and feeds
+them to the shared surface resolver: **enabled** promotes a currently registered
+restrictable name to the direct surface, **deferred** removes it from the
+direct surface while keeping it in the catalog where configured, and **disabled**
+removes it from every model-facing path. Fixed plugin tools and agent-scope names
+are ignored. The global base still drives every unoverridden name, so a live
+global edit reaches the agent unless that name has a session choice. The global
+candidate freeze still keeps unoverridden tools registered after the first
+assembly in the catalog. Changing a session choice rebuilds that agent's
+restriction and catalog, and may change its prefix once, without touching another
+agent. The same overlay is applied to the dynamic-mode base.
+
+Choices are stored as plugin-owned ignorable records in the session log; a
+write appends the complete canonical list. Resume folds the log, and forks copy
+the records present at the fork point. Removing the plugin leaves the records
+inert and the session falls back to global rules. The `progressiveToolOverrides`
+projection exposes the same folded state to the browser without including it in
+session summaries.
 
 ## Discovery
 
@@ -202,24 +228,39 @@ initial restriction at `agent/created`, expiry reconciled at
 restriction immediately, and the assembly filters the current assembly and
 regenerates Code Mode SDK text from the same set. `disabledTools` is excluded
 from the managed catalog and from eager names; scope-local tools cannot be
-hidden. Changing families changes the tool prefix and reduces cache reuse.
+hidden. Per-session choices overlay the same base with the same exact-name
+rules. Changing families changes the tool prefix and reduces cache reuse.
 
-## Cleanup and management page
+## Cleanup and browser surfaces
 
 Registrations, the prompt section, listeners, the guard, and restrictions are
 Cordis-owned effects. Agent disposal removes its state; plugin unload lifts all
-restrictions and clears authorization tokens.
+restrictions and clears authorization tokens. Session choice records are
+session-owned, so they remain after plugin unload and are ignored until the
+plugin is mounted again.
 
-The browser half is a client bundle (`./client`, declared through `dsh.client`)
-that registers into `plugins.bundle.config`, keyed by the package name. The
-Host half exposes `progressiveTools/catalog`, `progressiveTools/setVisible`, and
-`progressiveTools/setTools`. The catalog projects every scope in each live
-agent's chain plus the resolved patterns, disabled names, the fixed reason for
-each row, and the shared group metadata. The write goes through
+The browser half is a client bundle (`./client`, declared through `dsh.client`).
+It registers the global management page into `plugins.bundle.config`, keyed by
+the package name, and a right-sidebar tab type plus the corresponding
+`sidebar.right.pane.tab` body for per-session tool selection. Its guide entry
+opens the tab directly. The selected tab is bound to its session identity, and
+the page subscribes to the session projection for live updates.
+
+The Host half exposes the global catalog and write methods
+`progressiveTools/catalog`, `progressiveTools/setVisible`, and
+`progressiveTools/setTools`, plus the session-scoped
+`progressiveTools/sessionCatalog`, `progressiveTools/setSessionTool`, and
+`progressiveTools/clearSessionTools`. Global catalogs project every scope in
+each live agent's chain plus the resolved patterns, disabled names, the fixed
+reason for each row, and the shared group metadata. Their writes go through
 `ctx.configEditor.edit()`, the same path every plugin page uses.
 `alwaysVisible` and `disabledTools` are volatile, so a saved list is committed
 into the running fiber, and `apply` re-reads both on each request without
-restarting the plugin.
+restarting the plugin. Session catalogs resolve the live agent or resume it
+through `sessionController`, compute the global baseline and effective states,
+and expose the same group metadata and browser search index. Session writes
+validate the session, name, fixed status, and state, serialize per session, and
+append complete choice records through the shared override store.
 
 ## Module layout
 
@@ -229,24 +270,26 @@ the public exports, `name`/`inject`, and `apply(ctx, input)`, which forwards to
 
 | Folder | Responsibility |
 | --- | --- |
-| `shared/` | Dependency-free wildcard matching and surface selection used by both halves; host-side tool classification |
+| `shared/` | Dependency-free wildcard matching, surface selection, per-session overlay, and search-index hydration used by both halves; host-side tool classification |
 | `config/` | Config schema and resolution, defaults, stable-surface rules |
 | `types/` | Shared interfaces: catalog, config, and protocol values |
 | `catalog/` | Tokenization, catalog construction, family and tool search |
 | `protocol/` | Host event and result parsing, projections, protocol constants and schemas |
 | `runtime/` | Per-agent state, restriction, dispatch, result shaping, prompt, registrations, events, install |
+| `session/` | Durable per-session choice records, folding, the runtime store, and the client-visible projection |
 | `render/` | Model-facing text: one-lining, truncation, and search-result rendering |
-| `host/` | Remote surface for the browser management page |
+| `host/` | Remote surface for the global management page and the per-session tool page |
 | `eval/` | Local cost and size accounting, offline experiment summaries |
-| `ui/` | Client ES modules; the root `client.js` is an esbuild bundle of them |
+| `ui/` | Client ES modules for both browser pages; the root `client.js` is an esbuild bundle of them |
 
 Imports flow one way:
 
 ```text
 types <- config <- catalog <- {protocol, render, host} <- runtime <- index
-shared is a leaf imported by config, host, and the client bundle; it imports
-only its own modules. eval depends only on types, catalog, and its own modules.
-The client is bundled separately.
+shared is a leaf imported by config, runtime, host, session, and the client
+bundle; it imports only its own modules. session depends on the session services and shared
+rules. eval depends only on types, catalog, and its own modules. The client is
+bundled separately.
 ```
 
 `runtime/install.ts` builds the `Runtime` object that every runtime module
@@ -260,7 +303,7 @@ produced by `scripts/build-client.mjs` as a CommonJS factory with React kept
 external and the output minified and tree-shaken. Edit the modules and run
 `pnpm run build:client`; `pnpm run check` includes `check:client`, which fails
 when the artifact is stale. The host computes tool groups with
-`src/shared/classify.ts`, and the page consumes the snapshot's `group` and
-`groups` fields instead of keeping a second classification table. If an older
-Host omits those fields, the page puts the pending tools in one plugin group so
+`src/shared/classify.ts`, and both browser pages consume the snapshot's `group`
+and `groups` fields instead of keeping a second classification table. If an older
+Host omits those fields, the page puts the deferred tools in one plugin group so
 they stay actionable; restarting the Host restores the normal grouping.

@@ -8,8 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Session-level tool selection in the right sidebar's **Tool selection** entry.
+  It inherits the global surface and overlays enabled, deferred, and disabled
+  choices for individual tools in one session, using the same search ranking and
+  group metadata as the global page. Choices persist as plugin records in the
+  session log, survive resume, follow forks, and are exposed to the page through
+  a session projection; per-tool and reset-all controls return tools to the
+  global state. Global configuration and other sessions stay unchanged, fixed
+  plugin tools and agent-scope tools remain locked, and the page is available in
+  both modes.
+
 - The management page's tool switch becomes a three-state control: enabled,
-  not enabled (deferred), and disabled. A disabled name leaves the direct
+  deferred, and disabled. A disabled name leaves the direct
   surface, the deferred catalog, the capability summary, and its `tool:<name>`
   prompt guidance; search, `status`, direct calls, and `tool_dispatch` no
   longer reach it, and an exact-name search returns no "disabled" hint. The
@@ -17,19 +27,40 @@ All notable changes to this project are documented here. The format follows
   configuration editor. Fixed plugin tools and agent-scope tools stay fixed and
   cannot be disabled.
 
-- The management page groups not-enabled tools by function for DSH's own
-  tools and by plugin for tools that plugins inject. Both the enabled and
-  not-enabled sections expand and collapse independently, and every pending
-  subgroup starts collapsed and toggles on its own.
+- The management and session pages group deferred tools by function for DSH's
+  own tools and by plugin for tools that plugins inject. The enabled section
+  stays separate; the deferred catalog card also contains the disabled section
+  as a subsection. The card, its subgroups, and the disabled subsection collapse
+  independently, and the card and its subgroups start collapsed.
 
 ### Changed
+
+- The management and session pages now share a compact visual system: larger
+  page titles, right-aligned section and group counts, a three-state distribution
+  strip, neutral segmented controls, dot-style source chips, and a session
+  summary that stays in place while it is fully inheriting the global
+  configuration. The middle state is now named **Deferred** and presented as a
+  catalog card with a large count, a category tick ruler, and an accent-tinted
+  surface; the overview strip uses the same accent. The deferred catalog starts
+  collapsed on both pages and now contains the disabled section as a nested
+  subsection; the trailing page tool-count footnote and disabled-row descriptions
+  are removed. Save-status text is intentionally omitted so saves no longer shift
+  the layout; controls disable while a save is pending, and failures remain
+  announced as alerts.
+
+- Search locks the catalog, section, and subgroup toggles open while a query is
+  active and restores the previous expansion when it is cleared. The nested
+  disabled heading uses a lower heading level, the catalog description is linked
+  to its toggle for assistive technology, per-row reset buttons name their tool,
+  and the catalog chevron follows the same direction and reduced-motion handling
+  as the other disclosure controls.
 
 - The management page is now an esbuild bundle of ES modules under `src/ui/`;
   the shipped `client.js` is minified and smaller. Surface selection and tool
   classification live in `src/shared/`; the host applies both and the page
   renders the resulting group metadata, so the two sides cannot drift when
   updated together. If an older Host snapshot omits the group metadata, the
-  page keeps pending tools in one plugin group instead of hiding them; restart
+  page keeps deferred tools in one plugin group instead of hiding them; restart
   the Host to restore normal grouping.
 
 ### Fixed

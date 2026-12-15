@@ -91,3 +91,19 @@ export function autoloadsSurface(schemas: readonly SurfaceSchema[], config: Reso
   )
   return deferred.length > 0 && deferred.length <= config.autoloadMaxTools
 }
+/**
+ * Initial direct surface before any per-session choices. Stable mode keeps the
+ * profile/autoload rules; dynamic mode starts only with its discovery tool and
+ * pattern matches, matching the legacy activation path.
+ */
+export function baseSurfaceNames(
+  schemas: readonly SurfaceSchema[],
+  config: ResolvedConfig,
+): Set<string> {
+  if (config.mode === 'stable-proxy') return stableSurfaceNames(schemas, config)
+  const disabled = new Set(config.disabledTools)
+  return new Set(schemas
+    .filter(schema => schema.name === config.toolName
+      || (!disabled.has(schema.name) && matchesToolName(schema.name, config.alwaysVisible)))
+    .map(schema => schema.name))
+}

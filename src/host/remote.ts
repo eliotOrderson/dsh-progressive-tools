@@ -12,8 +12,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { scopeChainOf } from '@deepseek-ai/dsh-scope'
 import type { ResolvedConfig } from '../types/index.js'
-import { autoloadsSurface, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
+import { buildCatalog } from '../catalog/build.js'
+import { autoloadsSurface, baseSurfaceNames, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
+import { SessionOverrideStore } from '../session/records.js'
 import { classifyTools, type ToolGroupInfo } from '../shared/classify.js'
+import { indexFromCatalog } from '../shared/search-catalog.js'
+import { isSessionToolState, sameOverrides, withSessionTool, type SessionToolOverride, type SessionToolState } from '../shared/session.js'
+import { resolveSessionSurface } from '../shared/session-surface.js'
 
 export const CATALOG_REMOTE_NAMESPACE = 'progressiveTools'
 
@@ -24,6 +29,7 @@ const REMOTE_METHODS = '@deepseek-ai/dsh-typert-protocol/remote-methods'
 export interface CatalogSchema {
   readonly name: string
   readonly description: string
+  readonly parameters?: Readonly<Record<string, unknown>>
 }
 
 export interface CatalogToolEntry {
@@ -39,6 +45,44 @@ export interface CatalogToolEntry {
   readonly disabled: boolean
   /** Group id assigned by the shared classifier; the page does not reclassify. */
   readonly group: string
+}
+
+export interface SessionCatalogToolEntry extends CatalogToolEntry {
+  /** What the unchanged global configuration would choose for this tool. */
+  readonly globalState: SessionToolState
+  /** The effective state after this session's choices are applied. */
+  readonly sessionState: SessionToolState
+  /** Explicit choice stored for this session, or null when it inherits. */
+  readonly override: SessionToolState | null
+}
+
+export interface SessionCatalogSnapshot {
+  readonly sessionId: string
+  readonly tools: readonly SessionCatalogToolEntry[]
+  readonly groups: readonly ToolGroupInfo[]
+  readonly patterns: readonly string[]
+  readonly disabled: readonly string[]
+  readonly autoload: boolean
+  readonly overrides: readonly SessionToolOverride[]
+  readonly revision: number | null
+  readonly search: import('../shared/search-catalog.js').SearchCatalogIndex
+}
+
+export interface SessionCatalogRequest {
+  readonly sessionId: string
+}
+
+export interface SessionToolWriteRequest {
+  readonly sessionId: string
+  readonly name: string
+  /** Null restores inheritance for this tool. */
+  readonly state: SessionToolState | null
+}
+
+export interface SessionToolWriteResult {
+  readonly saved: true
+  readonly revision: number | null
+  readonly overrides: readonly SessionToolOverride[]
 }
 
 export interface CatalogSnapshot {
@@ -58,6 +102,18 @@ interface ConfigEditorLike {
     entry: unknown,
     change: (current: Record<string, unknown>) => Record<string, unknown>,
   ): Promise<void>
+}
+
+function sessionIdOf(value: unknown): string {
+  if (typeof value !== 'string' || value.trim() === '') throw new Error('sessionId must be a non-empty string')
+  return value
+}
+
+function toolNameOf(value: unknown): string {
+  if (typeof value !== 'string' || value.trim() === '' || value.includes('*')) {
+    throw new Error('name must be an exact tool name')
+  }
+  return value
 }
 
 /**
@@ -121,7 +177,10 @@ export class ProgressiveToolsCatalog {
     private readonly config: () => ResolvedConfig,
     private readonly entry: unknown,
     private readonly ownNames: ((agent: Agent) => ReadonlySet<string>) | undefined = undefined,
+    private readonly overrideStore: SessionOverrideStore | undefined = undefined,
   ) {}
+
+  private readonly sessionWrites = new Map<string, Promise<void>>()
 
   /**
    * Every tool a live agent can reach. An agent preset registers its tool
@@ -158,6 +217,178 @@ export class ProgressiveToolsCatalog {
   /** Tools the current composition can expose and the patterns it runs with. */
   catalog(): CatalogSnapshot {
     return catalogSnapshot(this.schemas(), this.config(), this.alwaysEnabledNames())
+  }
+
+  /** Every tool a selected agent can reach, including preset/ancestor scopes. */
+  private schemasForAgent(agent: Agent): CatalogSchema[] {
+    const byName = new Map<string, CatalogSchema>()
+    for (const schema of this.ctx.tools.schemas()) byName.set(schema.name, schema)
+    for (const scope of scopeChainOf(agent)) {
+      for (const schema of this.ctx.tools.schemas(scope)) byName.set(schema.name, schema)
+    }
+    return [...byName.values()]
+  }
+
+  private requireStore(): SessionOverrideStore {
+    if (this.overrideStore === undefined) throw new Error('Session tool configuration is unavailable in this profile')
+    return this.overrideStore
+  }
+
+  /** Resolve a Session through the normal controller when no Agent is live yet. */
+  private async resolveAgent(sessionId: string): Promise<Agent> {
+    const live = (this.ctx.get('agents') as { get?: (id: string) => Agent | undefined } | undefined)?.get?.(sessionId)
+    if (live !== undefined) return live
+    const controller = this.ctx.get('sessionController') as {
+      resolveAgent?: (id: string) => Promise<{ agent?: Agent; error?: { message?: string } }>
+    } | undefined
+    if (controller === undefined || typeof controller.resolveAgent !== 'function') {
+      throw new Error(`session ${JSON.stringify(sessionId)} is not available`)
+    }
+    const result = await controller.resolveAgent(sessionId)
+    if (result.agent !== undefined) return result.agent
+    throw new Error(result.error?.message ?? `session ${JSON.stringify(sessionId)} could not be resolved`)
+  }
+
+  /**
+   * Project one session's reachable tools. The global surface is recomputed
+   * from the live config on every read; only names with an explicit choice
+   * detach from it.
+   */
+  sessionCatalogFor(agent: Agent): SessionCatalogSnapshot {
+    const config = this.config()
+    const store = this.requireStore()
+    const schemas = this.schemasForAgent(agent)
+    const visible = schemas.filter(schema => schema.name !== 'run_code')
+    const own = this.ownNames?.(agent) ?? new Set<string>()
+    const pluginFixed = fixedSurfaceNames(config)
+    const fixed = new Set([...pluginFixed, ...own])
+    const globalDisabled = new Set(config.disabledTools.filter(name => !fixed.has(name)))
+    const base = baseSurfaceNames(visible, config)
+    for (const name of fixed) base.add(name)
+    const state = store.stateOf(agent.session)
+    const surface = resolveSessionSurface(
+      visible.map(schema => ({
+        name: schema.name,
+        fixed: fixed.has(schema.name),
+        autoloadable: true,
+      })),
+      base,
+      globalDisabled,
+      state.tools,
+    )
+    const classified = classifyTools(visible.map(schema => schema.name))
+    const available = new Set(visible.map(schema => schema.name))
+    const choices = new Map(state.tools.map(choice => [choice.name, choice.state] as const))
+    const tools = visible
+      .map((schema): SessionCatalogToolEntry => {
+        const isFixed = fixed.has(schema.name)
+        const globalState: SessionToolState = isFixed
+          ? 'enabled'
+          : globalDisabled.has(schema.name) ? 'disabled' : base.has(schema.name) ? 'enabled' : 'pending'
+        const sessionState: SessionToolState = isFixed
+          ? 'enabled'
+          : surface.disabled.has(schema.name) ? 'disabled' : surface.enabled.has(schema.name) ? 'enabled' : 'pending'
+        return {
+          name: schema.name,
+          description: schema.description,
+          fixed: isFixed,
+          fixedReason: pluginFixed.has(schema.name)
+            ? 'plugin'
+            : own.has(schema.name) ? 'agent-scope' : null,
+          enabled: sessionState === 'enabled',
+          disabled: sessionState === 'disabled',
+          group: classified.groupOf.get(schema.name) ?? 'plugin:other',
+          globalState,
+          sessionState,
+          override: isFixed ? null : choices.get(schema.name) ?? null,
+        }
+      })
+      .sort((left, right) => left.name.localeCompare(right.name))
+    const searchCatalog = buildCatalog(
+      visible.map(schema => ({
+        name: schema.name,
+        description: schema.description,
+        parameters: schema.parameters ?? {},
+      })),
+      config.groups,
+      config.charactersPerToken,
+    )
+    return {
+      sessionId: String(agent.session.id),
+      tools,
+      groups: classified.groups,
+      patterns: [...config.alwaysVisible],
+      disabled: [...surface.disabled].filter(name => !fixed.has(name) && available.has(name)).sort(),
+      autoload: config.mode === 'stable-proxy' && autoloadsSurface(visible, config),
+      overrides: state.tools,
+      revision: state.revision,
+      search: indexFromCatalog(searchCatalog),
+    }
+  }
+
+  /** Read one session's reachable tools and its stored choices. */
+  async sessionCatalog(sessionId: string): Promise<SessionCatalogSnapshot> {
+    const id = sessionIdOf(sessionId)
+    const agent = await this.resolveAgent(id)
+    return this.sessionCatalogFor(agent)
+  }
+
+  private serialize<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.sessionWrites.get(sessionId) ?? Promise.resolve()
+    const current = previous.catch(() => undefined).then(operation)
+    const settled = current.then(() => undefined, () => undefined)
+    this.sessionWrites.set(sessionId, settled)
+    void settled.then(() => {
+      if (this.sessionWrites.get(sessionId) === settled) this.sessionWrites.delete(sessionId)
+    })
+    return current
+  }
+
+  /**
+   * Change one tool's session choice. The operation is applied to the latest
+   * committed choices inside a per-session queue, so concurrent edits to other
+   * tools compose instead of overwriting each other.
+   */
+  async setSessionTool(sessionId: string, name: string, state: SessionToolState | null): Promise<SessionToolWriteResult> {
+    const id = sessionIdOf(sessionId)
+    const toolName = toolNameOf(name)
+    if (state !== null && !isSessionToolState(state)) throw new Error('state must be enabled, pending, disabled, or null')
+    return await this.serialize(id, async () => {
+      const agent = await this.resolveAgent(id)
+      const store = this.requireStore()
+      const config = this.config()
+      const visible = this.schemasForAgent(agent).filter(schema => schema.name !== 'run_code')
+      const own = this.ownNames?.(agent) ?? new Set<string>()
+      const fixed = new Set([...fixedSurfaceNames(config), ...own])
+      if (toolName === 'run_code' || !visible.some(schema => schema.name === toolName)) {
+        throw new Error(`tool ${JSON.stringify(toolName)} is not available in this session`)
+      }
+      if (fixed.has(toolName)) {
+        throw new Error(`tool ${JSON.stringify(toolName)} is fixed and cannot be changed for a session`)
+      }
+      const current = store.stateOf(agent.session)
+      const next = withSessionTool(current.tools, toolName, state)
+      if (sameOverrides(current.tools, next)) {
+        return { saved: true, revision: current.revision, overrides: current.tools }
+      }
+      const stored = store.append(agent.session, next)
+      return { saved: true, revision: stored.revision, overrides: stored.tools }
+    })
+  }
+
+  /** Remove every explicit choice, including choices for tools not currently offered. */
+  async clearSessionTools(sessionId: string): Promise<SessionToolWriteResult> {
+    const id = sessionIdOf(sessionId)
+    return await this.serialize(id, async () => {
+      const agent = await this.resolveAgent(id)
+      const store = this.requireStore()
+      const current = store.stateOf(agent.session)
+      if (current.tools.length === 0) {
+        return { saved: true, revision: current.revision, overrides: current.tools }
+      }
+      const stored = store.append(agent.session, [])
+      return { saved: true, revision: stored.revision, overrides: stored.tools }
+    })
   }
 
   /**
@@ -232,6 +463,7 @@ export function provideCatalogRemote(
   ctx: Context,
   config: () => ResolvedConfig,
   ownNames?: (agent: Agent) => ReadonlySet<string>,
+  overrideStore?: SessionOverrideStore,
 ): void {
   Object.defineProperty(ProgressiveToolsCatalog.prototype, REMOTE_METHODS, {
     value: Object.freeze({
@@ -240,6 +472,9 @@ export function provideCatalogRemote(
         Object.freeze({ method: 'catalog', invocation: Object.freeze({ kind: 'direct' }) }),
         Object.freeze({ method: 'setVisible', invocation: Object.freeze({ kind: 'direct' }) }),
         Object.freeze({ method: 'setTools', invocation: Object.freeze({ kind: 'direct' }) }),
+        Object.freeze({ method: 'sessionCatalog', invocation: Object.freeze({ kind: 'direct' }) }),
+        Object.freeze({ method: 'setSessionTool', invocation: Object.freeze({ kind: 'direct' }) }),
+        Object.freeze({ method: 'clearSessionTools', invocation: Object.freeze({ kind: 'direct' }) }),
       ]),
     }),
     enumerable: false,
@@ -247,7 +482,7 @@ export function provideCatalogRemote(
     writable: false,
   })
   const entry: unknown = Reflect.get(ctx.fiber as object, 'entry')
-  const remote = new ProgressiveToolsCatalog(ctx, config, entry, ownNames)
+  const remote = new ProgressiveToolsCatalog(ctx, config, entry, ownNames, overrideStore)
   Reflect.set(remote, 'typertRemote', Object.freeze({
     service: remote,
     serviceKey: CATALOG_REMOTE_NAMESPACE,

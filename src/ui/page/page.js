@@ -1,6 +1,6 @@
 import { Fragment, h, useEffect, useMemo, useRef, useState } from '../bootstrap.js'
 import { CLASSES } from '../styles/classes.js'
-import { ToolGroup, ToolRow, ToolSection } from '../components/index.js'
+import { ToolCatalog, ToolGroup, ToolOverview, ToolRow, ToolSection } from '../components/index.js'
 import { nextSurface } from '../../shared/surface.js'
 import { deriveView } from './model.js'
 import { pollSave } from './save.js'
@@ -13,10 +13,9 @@ export function ConfigurationPage(props) {
   const [catalog, setCatalog] = useState(null)
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState('idle')
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
-  const [expanded, setExpanded] = useState({ enabled: true, pending: true, disabled: true })
+  const [expanded, setExpanded] = useState({ enabled: true, pending: false, disabled: true })
   const [expandedGroups, setExpandedGroups] = useState({})
   const alive = useRef(true)
   const touched = useRef(false)
@@ -25,12 +24,6 @@ export function ConfigurationPage(props) {
     alive.current = true
     return () => { alive.current = false }
   }, [])
-
-  useEffect(() => {
-    if (status !== 'saved') return
-    const timer = setTimeout(() => { if (alive.current) setStatus('idle') }, 2500)
-    return () => clearTimeout(timer)
-  }, [status])
 
   useEffect(() => {
     let cancelled = false
@@ -102,7 +95,6 @@ export function ConfigurationPage(props) {
     setPatterns(updated.visible)
     setDisabled(updated.disabled)
     setBusy(true)
-    setStatus('saving')
     setFailure('')
     const result = await pollSave({
       alive,
@@ -114,11 +106,9 @@ export function ConfigurationPage(props) {
       onDisabled: setDisabled,
     })
     if (!result.settled) return
-    if (result.saved) setStatus('saved')
-    else {
+    if (!result.saved) {
       setPatterns(previous.patterns)
       setDisabled(previous.disabled)
-      setStatus('idle')
       setFailure(result.outcome !== null && !result.outcome.ok
         ? messageOf(result.outcome.problem)
         : t('timeout', { seconds: '12' }))
@@ -145,6 +135,8 @@ export function ConfigurationPage(props) {
   const enabledBody = active.length === 0
     ? h('p', { className: CLASSES.help }, t('emptyEnabled'))
     : renderRows(active)
+  const enabledLabel = t('enabledLabel')
+  const disabledLabel = t('disabledLabel')
   const enabledTitle = t('enabled', { count: String(active.length) })
   const pendingTitle = t('pending', { count: String(pending.length) })
   const pendingBody = pending.length === 0
@@ -174,6 +166,19 @@ export function ConfigurationPage(props) {
   const disabledBody = disabledTools.length === 0
     ? h('p', { className: CLASSES.help }, t('emptyDisabled'))
     : renderRows(disabledTools)
+  const disabledSection = h(ToolSection, {
+    id: 'dpt-disabled-tools',
+    label: disabledLabel,
+    count: disabledTools.length,
+    tone: 'disabled',
+    expanded: expanded.disabled,
+    toggleLabel: expanded.disabled ? t('collapseSection', { section: disabledTitle }) : t('expandSection', { section: disabledTitle }),
+    onToggle: () => toggleSection('disabled'),
+    body: disabledBody,
+    headingLevel: 5,
+  })
+  const catalogUnit = pending.length === 1 ? t('catalogUnitOne') : t('catalogUnit')
+  const catalogSegments = [...pendingGroups.builtin, ...pendingGroups.plugins].map(group => group.tools.length)
 
   return h('section', { className: CLASSES.root },
     h('header', { className: CLASSES.header },
@@ -182,8 +187,6 @@ export function ConfigurationPage(props) {
       catalog !== null && catalog.autoload === true
         ? h('p', { className: CLASSES.help, role: 'status' }, t('autoload'))
         : null),
-    status === 'saving' ? h('p', { className: CLASSES.help, role: 'status' }, t('saving')) : null,
-    status === 'saved' ? h('p', { className: CLASSES.saved, role: 'status' }, t('saved')) : null,
     failure === '' ? null : h(Fragment, null,
       h('p', { className: CLASSES.error, role: 'alert' }, failure),
       h('button', {
@@ -205,29 +208,34 @@ export function ConfigurationPage(props) {
         },
       }, t('retry'))),
     catalog === null ? null : h(Fragment, null,
+      h(ToolOverview, {
+        counts: {
+          enabled: active.length,
+          pending: pending.length,
+          disabled: disabledTools.length,
+        },
+        t,
+      }),
       h(ToolSection, {
         id: 'dpt-enabled-tools',
-        title: enabledTitle,
+        label: enabledLabel,
+        count: active.length,
+        tone: 'enabled',
         expanded: expanded.enabled,
         toggleLabel: expanded.enabled ? t('collapseSection', { section: enabledTitle }) : t('expandSection', { section: enabledTitle }),
         onToggle: () => toggleSection('enabled'),
         body: enabledBody,
       }),
-      h(ToolSection, {
+      h(ToolCatalog, {
         id: 'dpt-pending-tools',
-        title: pendingTitle,
+        label: t('pendingCatalog'),
+        description: t('pendingCatalogDescription'),
+        count: pending.length,
+        unitLabel: catalogUnit,
+        segments: catalogSegments,
         expanded: expanded.pending,
         toggleLabel: expanded.pending ? t('collapseSection', { section: pendingTitle }) : t('expandSection', { section: pendingTitle }),
         onToggle: () => toggleSection('pending'),
-        body: pendingBody,
-      }),
-      h(ToolSection, {
-        id: 'dpt-disabled-tools',
-        title: disabledTitle,
-        expanded: expanded.disabled,
-        toggleLabel: expanded.disabled ? t('collapseSection', { section: disabledTitle }) : t('expandSection', { section: disabledTitle }),
-        onToggle: () => toggleSection('disabled'),
-        body: disabledBody,
-      })),
-    catalog !== null ? h('p', { className: CLASSES.footnote }, t('total', { count: String(catalog.tools.length) })) : null)
+        body: h(Fragment, null, pendingBody, disabledSection),
+      })))
 }

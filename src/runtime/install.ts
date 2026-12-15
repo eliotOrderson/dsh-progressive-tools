@@ -16,6 +16,8 @@ import { samePatterns } from '../config/patterns.js'
 import { liveValue, nonEmpty, resolveConfig, resolveDisabledTools, surfacePatterns } from '../config/resolve.js'
 import type { Config } from '../config/schema.js'
 import { provideCatalogRemote } from '../host/remote.js'
+import { SessionOverrideStore, sessionOverridesProjection } from '../session/records.js'
+import type { SessionToolOverrides } from '../shared/session.js'
 import type { ResolvedConfig } from '../types/index.js'
 import { applySkillBinding, discoverGroups } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
@@ -42,12 +44,14 @@ export interface Runtime {
   readonly readDisabledTools: () => readonly string[]
   readonly refreshSurface: () => void
   readonly currentConfig: () => ResolvedConfig
+  readonly readSessionOverrides: (agent: Agent) => SessionToolOverrides
   readonly discoverGroups: (state: AgentState, groups: readonly string[]) => void
   readonly applySkillBinding: (state: AgentState, argumentsValue: unknown, turn: number) => void
 }
 
 export function install(ctx: Context, input: Config): void {
   const config = resolveConfig(input)
+  const overrideStore = new SessionOverrideStore(ctx)
   const runtime: Runtime = {
     ctx,
     config,
@@ -70,6 +74,7 @@ export function install(ctx: Context, input: Config): void {
     readDisabledTools,
     refreshSurface,
     currentConfig,
+    readSessionOverrides: agent => overrideStore.stateOf(agent.session),
     discoverGroups: (state, groups) => discoverGroups(state, groups),
     applySkillBinding: (state, argumentsValue, turn) => applySkillBinding(runtime, state, argumentsValue, turn),
   }
@@ -112,7 +117,10 @@ export function install(ctx: Context, input: Config): void {
       : { ...runtime.config, alwaysVisible: nextPatterns, disabledTools: nextDisabled }
   }
 
-  provideCatalogRemote(ctx, runtime.currentConfig, agent => ownScopedNames(runtime, agent))
+  provideCatalogRemote(ctx, runtime.currentConfig, agent => ownScopedNames(runtime, agent), overrideStore)
+  ctx.inject(['sessionProjections'], async (scope) => {
+    await scope.sessionProjections.register(sessionOverridesProjection())
+  })
   registerTools(runtime)
   registerEvents(runtime)
 }
