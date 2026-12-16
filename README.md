@@ -344,7 +344,11 @@ conversation's history cannot be erased.
   dispatcher-owned nested execution trees.
 - `tool_dispatch` re-enters the ordinary pipeline with the original agent,
   signal, root call identity, and real tool name, so approval, validation,
-  timeout, and sandbox policy still apply.
+  timeout, and sandbox policy still apply. It also records the inner call as
+  the host's log-only `tool/ptc-dispatch-start` and `tool/ptc-dispatch` pair,
+  so client views that reconstruct nested calls can recover the deferred target
+  (for example plan previews and image cards) without adding model-visible
+  events.
 
 The guard is a routing invariant, not a replacement for approval or sandbox
 policy.

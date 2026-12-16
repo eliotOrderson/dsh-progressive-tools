@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, assembleContextFor, emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { AttachmentId } from '@deepseek-ai/dsh-attachment'
+import { HarnessError, ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -20,6 +21,11 @@ const signal = new AbortController().signal
 
 function appendSessionEvent(session: Session, type: string, data: Record<string, unknown>): void {
   (session.append as unknown as (kind: string, value: Record<string, unknown>) => void)(type, data)
+}
+
+function nestedDispatchEvents(session: Session): { type: string; data: Record<string, unknown> }[] {
+  return (session.snapshotEvents() as unknown as { type: string; data: Record<string, unknown> }[])
+    .filter(event => event.type === 'tool/ptc-dispatch-start' || event.type === 'tool/ptc-dispatch')
 }
 
 function replayNestedSession(session: Session, legacy: boolean): Session {
@@ -222,6 +228,166 @@ describe('progressive tools plugin', () => {
     expect(dispatched.isError).toBe(false)
     expect(dispatched.content).toEqual([{ type: 'text', text: 'ran:browser_open' }])
     expect(policyNames).toEqual(['tool_dispatch', 'browser_open'])
+  })
+
+  it('records dispatched tools as nested host events for plan preview and image cards', async () => {
+    const session = Session.create(SessionId('nested-dispatch-events'))
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    const { agent, ctx } = await setup(session)
+    const plan = '# Ship the fix\n\n1. Log the nested call.'
+    let planSchema: string | undefined
+    ctx.on('tools/pre-execute', async (execution, next) => {
+      if (execution.name === 'exit_plan_mode') planSchema = execution.schema?.name
+      return next()
+    })
+    ctx.tools.register(defineTool({
+      name: 'exit_plan_mode',
+      description: 'Plan fixture',
+      parameters: { plan: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async args => args.plan,
+    }))
+    ctx.tools.register(defineTool({
+      name: 'read_image',
+      description: 'Image fixture',
+      parameters: { file_path: { type: 'string', required: true } },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { path: { type: 'string', required: true } },
+        },
+        render: (_args, value) => [
+          { type: 'text', text: `<path>${value.path}</path>\n<type>image</type>\n<content>\nimage/png image, 1x1 px, 1 bytes\n</content>` },
+          { type: 'image', attachment: { attachmentId: AttachmentId('attachment-1'), mediaType: 'image/png', bytes: 1, width: 1, height: 1 } },
+        ],
+        presentationMeta: (_args, value) => ({ path: value.path }),
+      },
+      execute: async args => ({ path: args.file_path }),
+    }))
+    await assemble(ctx, agent)
+    await execute(ctx, agent, 'tool_search', { query: 'exit_plan_mode' }, 'plan-search')
+    await execute(ctx, agent, 'tool_search', { query: 'read_image' }, 'image-search')
+
+    expect((await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'exit_plan_mode', arguments: { plan },
+    }, 'plan-call')).isError).toBe(false)
+    expect((await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'read_image', arguments: { file_path: '/tmp/a.png' },
+    }, 'image-call')).isError).toBe(false)
+
+    const events = nestedDispatchEvents(agent.session)
+    expect(events.map(event => [event.type, event.data.name])).toEqual([
+      ['tool/ptc-dispatch-start', 'exit_plan_mode'],
+      ['tool/ptc-dispatch', 'exit_plan_mode'],
+      ['tool/ptc-dispatch-start', 'read_image'],
+      ['tool/ptc-dispatch', 'read_image'],
+    ])
+    expect(planSchema).toBe('exit_plan_mode')
+    for (const event of agent.session.snapshotEvents() as unknown as { type: string; surfaceOp?: unknown }[]) {
+      if (event.type === 'tool/ptc-dispatch-start' || event.type === 'tool/ptc-dispatch') {
+        expect(event.surfaceOp).toBeUndefined()
+      }
+    }
+    const planStart = events.find(event => event.type === 'tool/ptc-dispatch-start' && event.data.name === 'exit_plan_mode')
+    expect(planStart?.data).toEqual({
+      rootCallId: 'plan-call',
+      parentCallId: 'plan-call',
+      subCallId: 'plan-call:dispatch',
+      name: 'exit_plan_mode',
+      arguments: { plan },
+    })
+    const planSettled = events.find(event => event.type === 'tool/ptc-dispatch' && event.data.name === 'exit_plan_mode')
+    expect(planSettled?.data).toMatchObject({
+      subCallId: 'plan-call:dispatch',
+      isError: false,
+      content: [{ type: 'text', text: plan }],
+    })
+
+    const imageStart = events.find(event => event.type === 'tool/ptc-dispatch-start' && event.data.name === 'read_image')
+    expect(imageStart?.data).toEqual({
+      rootCallId: 'image-call',
+      parentCallId: 'image-call',
+      subCallId: 'image-call:dispatch',
+      name: 'read_image',
+      arguments: { file_path: '/tmp/a.png' },
+    })
+    const imageSettled = events.find(event => event.type === 'tool/ptc-dispatch' && event.data.name === 'read_image')
+    expect(imageSettled?.data).toMatchObject({
+      subCallId: 'image-call:dispatch',
+      isError: false,
+      meta: { path: '/tmp/a.png' },
+      content: [
+        { type: 'text' },
+        { type: 'image', attachment: { attachmentId: 'attachment-1', mediaType: 'image/png' } },
+      ],
+    })
+    session.append('step/end', { turn: 1, step: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  })
+
+  it('shapes only the durable nested dispatch copy through tools/ptc-dispatch-log', async () => {
+    const session = Session.create(SessionId('nested-dispatch-log-shape'))
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    const { agent, ctx } = await setup(session)
+    const seen: { subCallId: string; name: string; isError: boolean }[] = []
+    ctx.on('tools/ptc-dispatch-log', async (dispatch, next) => {
+      if (dispatch.name === 'browser_click') throw new Error('listener failed')
+      seen.push({ subCallId: String(dispatch.subCallId), name: dispatch.name, isError: dispatch.isError })
+      const content = await next()
+      return dispatch.name === 'browser_open' ? [{ type: 'text', text: 'spill preview' }] : content
+    })
+    await assemble(ctx, agent)
+    await execute(ctx, agent, 'tool_search', { query: 'browser navigation' }, 'shape-search')
+
+    const dispatched = await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'browser_open', arguments: {},
+    }, 'shape-open')
+    expect(dispatched.isError).toBe(false)
+    expect(dispatched.content).toEqual([{ type: 'text', text: 'ran:browser_open' }])
+    expect((await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'browser_click', arguments: {},
+    }, 'shape-click')).isError).toBe(false)
+
+    const events = nestedDispatchEvents(agent.session)
+    expect(seen).toEqual([{ subCallId: 'shape-open:dispatch', name: 'browser_open', isError: false }])
+    expect(events.find(event => event.type === 'tool/ptc-dispatch' && event.data.name === 'browser_open')?.data)
+      .toMatchObject({ content: [{ type: 'text', text: 'spill preview' }] })
+    expect(events.find(event => event.type === 'tool/ptc-dispatch' && event.data.name === 'browser_click')?.data)
+      .toMatchObject({ content: [{ type: 'text', text: 'ran:browser_click' }] })
+  })
+
+  it('records a failed nested dispatch with the target error identity', async () => {
+    const session = Session.create(SessionId('nested-dispatch-error'))
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    const { agent, ctx } = await setup(session)
+    ctx.tools.register(defineTool({
+      name: 'failing_tool',
+      description: 'Failure fixture',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async () => { throw new HarnessError('failed nested dispatch', 'NESTED_FAILURE') },
+    }))
+    await assemble(ctx, agent)
+    await execute(ctx, agent, 'tool_search', { query: 'failing_tool' }, 'failure-search')
+    expect((await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'failing_tool', arguments: {},
+    }, 'failure-call')).isError).toBe(true)
+
+    const events = nestedDispatchEvents(agent.session)
+    expect(events.map(event => [event.type, event.data.isError])).toEqual([
+      ['tool/ptc-dispatch-start', undefined],
+      ['tool/ptc-dispatch', true],
+    ])
+    expect(events[1]?.data).toMatchObject({
+      subCallId: 'failure-call:dispatch',
+      isError: true,
+      content: [{ type: 'text', text: 'Error: failed nested dispatch' }],
+      error: { name: 'HarnessError', code: 'NESTED_FAILURE' },
+    })
   })
 
   it('lists the deferred family catalog through the status action', async () => {

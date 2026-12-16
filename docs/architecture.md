@@ -163,6 +163,20 @@ repeat the body. `legacyResults` restores `dispatch-v1` with `content`. Nested
 failures keep the real tool's structured error code, and parallel scheduling is
 delegated to the target tool's own classifier.
 
+The nested execution is durably recorded with the host's log-only PTC pair:
+`tool/ptc-dispatch-start` before the target pipeline begins, then
+`tool/ptc-dispatch` with the settled content, presentation meta, and structured
+error afterward. The target schema is forwarded to the inner pipeline, and the
+settled copy runs through the host `tools/ptc-dispatch-log` waterfall so
+spill-policy retention and other listeners shape only the durable log copy; a
+throwing listener falls back to the raw content. For these synthesized records
+the waterfall payload's `exec` is the outer `tool_dispatch` execution, which is
+not a `run_code` call. `subCallId` is the nested execution id
+(`<outerCallId>:dispatch`) that tools such as `exit_plan_mode` expose to review
+UI. These records never enter model history; they let client projections that
+understand nested host calls find the target's plan or image view without
+relying on the outer dispatcher result alone.
+
 `resultBudget` applies to a direct `tool_dispatch` rendering; a dispatch nested
 under `run_code` keeps the target rendering, and the outer `run_code` model text
 is replaced once in `tools/post-execute`. The program value is never truncated.

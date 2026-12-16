@@ -5,8 +5,9 @@
 
 import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { PtcDispatchEventData, PtcDispatchLog, PtcDispatchStartEventData } from '@deepseek-ai/dsh-tool-executor-ptc'
 import type { InferValue, ToolExecution, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { scopeChainOf } from '@deepseek-ai/dsh-scope'
+import { scopeChainOf, scopeTarget } from '@deepseek-ai/dsh-scope'
 import { isRecord } from '../protocol/events.js'
 import { DISPATCH_PROTOCOL_V1, DISPATCH_PROTOCOL_V2 } from '../protocol/projection.js'
 import { proxyResultSchema } from '../protocol/results.js'
@@ -32,6 +33,24 @@ export function ancestorTool(runtime: Runtime, name: string, scope: object | und
     if (definition !== undefined) return definition
   }
   return undefined
+}
+
+async function shapeDispatchLog(
+  runtime: Runtime,
+  exec: ToolRunContext,
+  dispatch: PtcDispatchLog,
+): Promise<ContentBlock[]> {
+  try {
+    return await runtime.ctx.waterfall(
+      scopeTarget(runtime.ctx.tools, exec.agent),
+      'tools/ptc-dispatch-log',
+      dispatch,
+      () => Promise.resolve(dispatch.content),
+    )
+  } catch (error) {
+    runtime.ctx.logger.warn(`progressive-tools: tools/ptc-dispatch-log listener failed for ${dispatch.name}: ${error instanceof Error ? error.message : String(error)}; logging the original content`)
+    return dispatch.content
+  }
 }
 
 // The canonical envelope is {tool, arguments}. A call wrapped as
@@ -99,20 +118,70 @@ export async function executeDispatch(
   if (definition === undefined) throw new Error(`tool ${JSON.stringify(target.tool)} is no longer registered`)
 
   runtime.authorizedProxyParents.add(exec.token)
+  const callId = ToolCallId(`${String(exec.callId)}:dispatch`)
+  const eventData: PtcDispatchStartEventData = {
+    rootCallId: exec.rootCallId,
+    parentCallId: exec.rootCallId,
+    subCallId: callId,
+    name: target.tool,
+    arguments: target.arguments,
+  }
   try {
-    const prepared = await runtime.pipeline.prepare({
-      signal: exec.signal,
-      callId: ToolCallId(`${String(exec.callId)}:dispatch`),
-      rootCallId: exec.rootCallId,
-      parent: exec.token,
-      name: target.tool,
-      arguments: target.arguments,
+    exec.agent.session.append('tool/ptc-dispatch-start', eventData)
+    let nested: ToolExecutionResult
+    // The pipeline materializes target failures as results; this catch is
+    // defensive for an unexpected scheduler or policy throw.
+    try {
+      const prepared = await runtime.pipeline.prepare({
+        signal: exec.signal,
+        callId,
+        rootCallId: exec.rootCallId,
+        parent: exec.token,
+        schema: definition,
+        name: target.tool,
+        arguments: target.arguments,
+        agent: exec.agent,
+        ...exec.toolSet === undefined ? {} : { toolSet: exec.toolSet },
+      })
+      nested = prepared.kind === 'dispatch'
+        ? await runtime.pipeline.complete(prepared.exec, await runtime.pipeline.dispatch(prepared.exec))
+        : await runtime.pipeline.complete(prepared.exec, prepared)
+    } catch (error) {
+      const failure = error instanceof HarnessError
+        ? { name: error.name, code: error.code, reason: error.message }
+        : { name: error instanceof Error ? error.name : 'Error', code: 'DISPATCH_ERROR', reason: error instanceof Error ? error.message : String(error) }
+      const loggedContent = await shapeDispatchLog(runtime, exec, {
+        exec,
+        agent: exec.agent,
+        subCallId: callId,
+        name: target.tool,
+        isError: true,
+        content: [{ type: 'text', text: `Error: ${failure.reason}` }],
+      })
+      exec.agent.session.append('tool/ptc-dispatch', {
+        ...eventData,
+        isError: true,
+        content: [...loggedContent],
+        error: failure,
+      })
+      throw error
+    }
+    const loggedContent = await shapeDispatchLog(runtime, exec, {
+      exec,
       agent: exec.agent,
-      ...exec.toolSet === undefined ? {} : { toolSet: exec.toolSet },
+      subCallId: callId,
+      name: target.tool,
+      isError: nested.isError,
+      content: nested.content,
     })
-    const nested = prepared.kind === 'dispatch'
-      ? await runtime.pipeline.complete(prepared.exec, await runtime.pipeline.dispatch(prepared.exec))
-      : await runtime.pipeline.complete(prepared.exec, prepared)
+    const settled: PtcDispatchEventData = {
+      ...eventData,
+      isError: nested.isError,
+      content: [...loggedContent],
+      ...(nested.meta === undefined ? {} : { meta: nested.meta }),
+      ...(nested.error?.info === undefined ? {} : { error: nested.error.info }),
+    }
+    exec.agent.session.append('tool/ptc-dispatch', settled)
     for (const context of nested.additionalContexts ?? []) exec.deferContext(context)
     if (nested.concludesTurn === true) exec.concludeTurn()
     if (nested.isError) {

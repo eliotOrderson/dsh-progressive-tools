@@ -65,6 +65,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `tool_dispatch` now records each nested target call with the host's log-only
+  `tool/ptc-dispatch-start` and `tool/ptc-dispatch` events, forwards the target
+  schema to the inner pipeline, and shapes the settled log copy through
+  `tools/ptc-dispatch-log`. Deferred plan previews and cards, `read_image`
+  image cards, and other client views that reconstruct nested calls now receive
+  the nested target events in addition to the outer `tool_dispatch` call and
+  result; the model-visible request and result stay unchanged. Sessions
+  recorded before this change lack the nested records.
+
 - Disabled tools now lose their `tool:<name>` prompt guidance in `dynamic`
   mode too; previously that mode had no disabled-name check for guidance.
 - A management-page save preserves stored `disabledTools` entries that name

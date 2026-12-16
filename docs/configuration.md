@@ -28,7 +28,10 @@ run. Host `deferLoading` is preserved on tools that stay on the stable surface;
 deferred catalog tools are omitted from the assembled request because
 `tools.restrict()` narrows the agent-scoped view. Native and PTC transports are
 separate executor packages the host mounts; the plugin's own `mode` still
-selects `stable-proxy` or `dynamic`. The host owns session format migration.
+selects `stable-proxy` or `dynamic`. Stable `tool_dispatch` calls append the
+host's log-only `tool/ptc-dispatch-start` and `tool/ptc-dispatch` records for
+the target call; these records never enter the model request. The host owns
+session format migration.
 
 ## Options
 

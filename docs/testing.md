@@ -19,7 +19,7 @@ executor. `pnpm run baseline` is a character measurement, not a paid task run.
 | --- | --- |
 | `catalog.spec.ts` | Group rules, lexical ranking, nested schema text, multilingual matching and estimates |
 | `state.spec.ts` | Dynamic activation, expiry, LRU, budget and snapshot behavior |
-| `plugin.spec.ts` | First assembly, discovery grants, routing, nested replay, bundle defaults, disabled guidance in both modes, capability-summary family removal, Code Mode SDK and cleanup |
+| `plugin.spec.ts` | First assembly, discovery grants, routing, nested replay, nested host dispatch events, bundle defaults, disabled guidance in both modes, capability-summary family removal, Code Mode SDK and cleanup |
 | `agent-loop.spec.ts` | Actual first request, serialized tool equality, leading system-message equality after discovery/status, volatile disabled updates, stable restore and frozen-surface behavior after late registration |
 | `ptc.spec.ts` | Real host PTC bridge under ptc/both, both SDK renderers, direct-call denial, target validation and reload replay |
 | `cost.spec.ts` | Exact search, family shape, budgets, guidance, dispatch envelopes, result reads, coding profile, offline cost accounting |
@@ -44,6 +44,7 @@ Each symptom below appeared in a real session before it was fixed.
 | A visible agent-scope tool is denied as deferred | `plugin.spec.ts` › keeps agent-scope tools directly callable instead of deferring them | Agent-scope registrations are always direct and excluded from the deferred catalog |
 | Discovery is lost after resuming a Code Mode search | `plugin.spec.ts` › restores discovery from a nested compact result through presentation meta | Restore from `tool/ptc-dispatch` metadata, not from parsing the plain-text body |
 | A tool card reports the dispatcher instead of the target | `plugin.spec.ts` › rejects a name-only dispatch and unwraps a self-wrapped call | Presentation metadata resolves the unwrapped target |
+| A deferred plan preview or image card has no nested target record to reconstruct from | `plugin.spec.ts` › records dispatched tools as nested host events for plan preview and image cards | Record the nested target with the host's log-only PTC dispatch events, including arguments, content, and meta |
 | A repeat hides a schema the model never saw | `cost.spec.ts` › ignores marker-like text in history and repeats only from result metadata | Repeat ids come from salted presentation metadata, not from model text |
 | A repeat record keeps a compacted-away schema hidden | `cost.spec.ts` › does not keep a definition alive through a repeat result after the full result leaves the surface | Only an intact result body proves the definition is visible |
 | A pruned result keeps its schema hidden | `cost.spec.ts` › does not trust metadata once the rendered result was rewritten | Compare the visible body with the stored body before trusting metadata |
@@ -61,6 +62,14 @@ Each symptom below appeared in a real session before it was fixed.
 | A wildcard re-enables a disabled tool | `plugin.spec.ts` › lets disabled beat a wildcard on the runtime surface | Disabled names leave the request even under a matching pattern |
 | An older Host snapshot leaves the deferred section empty | `client-page.spec.ts` › keeps pending tools actionable when an older host omits group metadata | Missing group metadata falls back to a visible group instead of dropping rows |
 | A save reports success although the answer was lost | `client-page.spec.ts` › keeps the flip when the answer is lost but the write landed | Confirmation polls the reloaded Host state instead of trusting the RPC answer |
+
+## New invariants
+
+These guards protect behavior introduced after the symptoms above.
+
+| Invariant | Test | Evidence |
+| --- | --- | --- |
+| The durable nested dispatch copy honors `tools/ptc-dispatch-log` listeners | `plugin.spec.ts` › shapes only the durable nested dispatch copy through tools/ptc-dispatch-log | Shape the settled log copy through the host waterfall with a raw-content fallback |
 
 These tests use the real `AgentLoop`, real scope binding (`createScope` plus
 `bindScopeParent`), and the real tool pipeline; they do not mock the registry.
