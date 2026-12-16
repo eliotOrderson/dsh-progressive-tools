@@ -39,8 +39,8 @@ and compare steps with and without a `request/header` change.
   explanation is not evidence; keep a failing request, assertion, or
   reproducible scenario a maintainer can inspect.
 - When public behavior changes, update `README.md`, `README.zh-CN.md`,
-  `docs/configuration.md`, `docs/architecture.md`, and `CHANGELOG.md` in the
-  same change. Keep both README languages in sync.
+  `docs/requirements.md`, `docs/configuration.md`, `docs/architecture.md`, and
+  `CHANGELOG.md` in the same change. Keep both README languages in sync.
 - Comments and docs explain intent and constraints, not restatements of code.
 - Do not add runtime dependencies without discussion; the plugin depends only on
   the DSH peer packages and the schemastery validator.

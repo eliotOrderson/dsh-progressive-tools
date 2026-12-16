@@ -9,29 +9,14 @@ modes cannot reveal a latent bad configuration later.
 
 The package ships its defaults in [`cordis.patch.yml`](../cordis.patch.yml).
 DSH composes bundle layers first, then the profile's `cordis.patch.yml`, then
-`$DSH_HOME/cordis.patch.yml`, then `--patch` overlays. Later layers win, and a
-home patch or overlay can therefore override a profile row; the config editor
-refuses to save when that happens. A row for `dsh-progressive-tools` replaces the
-earlier row's whole `config` object, so no package default can override a user
-setting. The plugin page updates `alwaysVisible` and `disabledTools` inside
-the profile row and keeps that row's other keys. Wildcard note: a hand-written
-profile row that sets only those fields drops other bundle-configured fields;
-the schema default then fills them. Per-session tool choices are not a
-configuration layer; they are stored in the session log and overlay only the
-individual tool states described under [Per-session tool choices](#per-session-tool-choices).
-
-## Runtime compatibility
-
-Version `0.10.0` targets runtime `0.2.2-rc.5` and pins its core peers to that
-tested version. Later prereleases are not covered without a new compatibility
-run. Host `deferLoading` is preserved on tools that stay on the stable surface;
-deferred catalog tools are omitted from the assembled request because
-`tools.restrict()` narrows the agent-scoped view. Native and PTC transports are
-separate executor packages the host mounts; the plugin's own `mode` still
-selects `stable-proxy` or `dynamic`. Stable `tool_dispatch` calls append the
-host's log-only `tool/ptc-dispatch-start` and `tool/ptc-dispatch` records for
-the target call; these records never enter the model request. The host owns
-session format migration.
+`$DSH_HOME/cordis.patch.yml`, then `--patch` overlays. Later layers win; the
+config editor refuses to save when a home patch or overlay overrides a profile
+row. A row for `dsh-progressive-tools` replaces the earlier row's whole `config`
+object, so no package default can override a user setting. The plugin page
+updates `alwaysVisible` and `disabledTools` inside the profile row and keeps
+that row's other keys. A hand-written profile row that sets only those fields
+drops other bundle-configured fields; schema defaults then fill them.
+Per-session choices are not a configuration layer; they live in the session log.
 
 ## Options
 
@@ -84,8 +69,7 @@ exist when the first assembly freezes the session surface. Tools registered
 later enter the deferred catalog even when their names match an `alwaysVisible`
 wildcard, so the active session prefix stays stable; a new session sees the new
 composition. Keep the list small: every entry costs input tokens on every
-request. Filesystem names are included because ordinary work calls them every
-turn; add another tool only when its schema is similarly cheap relative to a
+request. Add a tool only when its schema is cheap relative to a
 search-then-dispatch round.
 
 ## Wildcards
@@ -150,8 +134,7 @@ successful search, listed as a family sibling, or introduced by a Skill
 binding. This catches guessed or stale names before nested execution.
 
 A `status` listing is browse-only by default: it shows every family and member
-name but does not unlock dispatch. A family whose id is its only member's name
-appears once. The rejection message points to the
+name but does not unlock dispatch. The rejection message points to the
 deterministic recovery — search the exact name once and dispatch. Set
 `statusGrantsDiscovery: true` to let one status call unlock the whole catalog;
 that trades away the seen-schema guarantee, so reserve it for deployments with
@@ -181,9 +164,8 @@ into a Skill or keep the section always visible.
 2. Bind plugin-shipped Skills with `skillBindings`, so loading a Skill makes its
    tools dispatchable in the same turn.
 3. Write explicit `groups` rules with multilingual aliases for packages whose
-   names do not follow common prefixes. An agent that can enumerate the whole
-   composition is a good author for these rules; review the proposal before
-   applying it, because rules are static and over-broad rules unlock strangers.
+   names do not follow common prefixes. Review proposed rules before applying
+   them: over-broad rules unlock unrelated names.
 
 ## Token estimates
 
@@ -196,19 +178,17 @@ This is deterministic diagnostic data, not provider billing. In stable mode
 `omittedDefinitionTokens`; it is not a net task saving. The baseline helper is a
 character measurement, not a paid run.
 
-## Manage tools from the plugin page
+## Tool states and plugin page
 
-The page lists the composition's tools in **enabled** (directly on the
-surface), **deferred**, and **disabled**. Each row is a three-state
+The management page lists the composition's tools in **enabled** (directly on
+the surface), **deferred**, and **disabled** states. Each row is a three-state
 control. Deferred tools are grouped by function for DSH's own tools and by
-plugin for tools that plugins inject. The enabled section stays separate; the
-deferred catalog card contains the deferred groups and the disabled subsection.
-The card, its subgroups, and the disabled subsection collapse independently, and
-the card and its subgroups start collapsed. The list unions the global registry
-with every scope in each live agent's chain. A category tick ruler inside the
-card tracks the deferred groups; above the sections, a compact distribution
-strip summarizes the enabled, deferred, and disabled counts. Section and group
-counts sit at the right edge of the same rail.
+plugin for tools that plugins inject. The deferred catalog card contains the
+deferred groups and the disabled subsection; the card, its subgroups, and the
+disabled subsection collapse independently, and the card and its subgroups start
+collapsed. The list unions the global registry with every scope in each live
+agent's chain. Above the sections, a compact distribution strip summarizes the
+enabled, deferred, and disabled counts.
 
 Tools registered in an agent's own scope cannot be restricted away, so the page
 marks them **agent scope** and locks their control: the host cannot keep their
@@ -216,32 +196,42 @@ schema out of the request. `tool_search` is **plugin-fixed** in both modes;
 `tool_dispatch` and `tool_result_read` (when `resultBudget` registers it) are
 **plugin-fixed** in `stable-proxy` mode. Neither fixed kind nor an agent-scope
 row can be disabled. All other rows can move between the three states, except
-that a positive `autoloadMaxTools` locks the controls as described below.
+that a positive `autoloadMaxTools` locks the controls; the disabled list still
+wins while it is on.
 
 A state change writes both lists. A wildcard survives a save only when every
 tool it currently covers stays enabled, otherwise its remaining matches become
 exact names; a disabled name is never covered. `alwaysVisible` and
 `disabledTools` are volatile, so the running plugin adopts the lists without a
 restart and the next request assembles with the new surface; that one-time
-change invalidates the provider prefix cache, exactly like a hand edit.
+change invalidates the provider prefix cache. A page save preserves stored
+entries naming ignored tools, so saving from one agent cannot re-enable a tool
+for another. A disabled-only save also reuses the frozen surface, so a tool
+registered after the first assembly stays in the catalog.
+
+`disabledTools` is an exact-name list. It removes a name from the direct
+surface, the deferred catalog, the capability summary, and that tool's
+`tool:<name>` prompt guidance, so a search, a `status` listing, a direct call,
+and `tool_dispatch` all fail to reach it. It overrides `alwaysVisible`. The list
+does not unregister the tool, erase history, or act as an authorization
+boundary; see [requirements](./requirements.md#non-goals).
 
 ## Per-session tool choices
 
-The right sidebar's **Tool selection** page does not write this configuration.
-It stores exact-name choices in the session log and applies them after the
-global surface is computed, including after `alwaysVisible`, `disabledTools`,
-`mode`, `profile`, `autoloadMaxTools`, and fixed-tool rules. Each choice is
-**enabled** (direct), **deferred**, or **disabled**; the same
-surface-selection rules, search ranking, grouping, and disabled-name reachability
-apply inside that session. A session may defer a tool that global autoload
-promoted, or enable a globally disabled or deferred tool. Global fields and
-surfaces for other sessions are unchanged. The deferred catalog card, its
+The right sidebar's **Tool selection** page does not write global
+configuration. It stores exact-name choices in the session log and applies them
+after the global surface is computed, including after `alwaysVisible`,
+`disabledTools`, `mode`, `profile`, `autoloadMaxTools`, and fixed-tool rules.
+Each choice is **enabled** (direct), **deferred**, or **disabled**; the same
+surface-selection rules, search ranking, grouping, and disabled-name
+reachability apply inside that session. A session may defer a tool that global
+autoload promoted, or enable a globally disabled or deferred tool. Global fields
+and surfaces for other sessions are unchanged. The deferred catalog card, its
 nested disabled subsection, subgroup collapsing, and search behave as on the
 global page; a search query opens the catalog and its subgroups while it is
 present, locks the catalog, section, and subgroup toggles, and restores the
 previous expansion when it is cleared. The session summary line stays visible
-when no overrides exist and shows the inherited state; the distribution strip
-follows the filtered view like the section counts.
+when no overrides exist; the distribution strip follows the filtered view.
 
 Fixed plugin tools and tools registered in an agent's own scope remain locked.
 The session page offers no state for them, and a stored malformed or stale
@@ -261,59 +251,6 @@ Like the global disabled list, this is model reachability rather than an
 authorization boundary. A schema or search result already in the conversation's
 history cannot be erased, and programmatic callers outside the plugin's routing
 keep their own access.
-
-## Disabled tools
-
-`disabledTools` is an exact-name list. It removes a name from the direct
-surface, the deferred catalog, the capability summary, and that tool's
-`tool:<name>` prompt guidance, so a search, a `status` listing, a direct call,
-and `tool_dispatch` all fail to reach it. It overrides `alwaysVisible`: a name
-listed in both is disabled, and the page removes the exact name from
-`alwaysVisible` when saving.
-
-The list does not unregister the tool. It is a model-reachability setting, not
-an authorization boundary: programmatic callers outside this plugin's routing
-keep their own access. Fixed plugin tools (the discovery tool in both modes;
-dispatch and the result reader in `stable-proxy` mode) and tools registered in
-an agent's own scope are ignored because neither can be fully hidden; the page
-labels those rows instead of offering the state. Wildcards are rejected; the
-list accepts exact tool names only. A page save preserves stored entries that
-name ignored tools, so a save from one agent cannot re-enable a tool for
-another agent. When `autoloadMaxTools` is positive, the
-page locks the controls because autoload supplies the remaining tools; turn it
-off to change a state. Disabled entries still win while it is on.
-
-If the same tool was already visible or discoverable earlier in a live session,
-its schema or search result may remain in conversation history. Disabling stops
-new exposure and rejects calls, but it cannot erase history; a new session sees
-nothing. The list is stored in the profile row with the rest of the plugin
-config.
-
-## Full stable example
-
-```yaml
-- id: dsh-progressive-tools
-  config:
-    mode: stable-proxy
-    maxResults: 2
-    requireDiscovery: true
-    statusGrantsDiscovery: false
-    deferToolGuidance: true
-    alwaysVisible: [read, edit, bash, skill, write, web_search, todo_write, ask_user_question]
-    disabledTools: []
-    groups:
-      - id: browser
-        description: Browser navigation and page interaction
-        aliases: [browser, web page, 浏览器]
-        include: [browser_*]
-      - id: database
-        description: Database inspection and queries
-        aliases: [database, sql, 数据库]
-        include: [db_*, sql_*]
-    skillBindings:
-      - skill: browser-automation
-        groups: [browser]
-```
 
 ## Dynamic mode
 

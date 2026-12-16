@@ -2,8 +2,10 @@
 
 Change, test, documentation, and release rules live in
 [CONTRIBUTING.md](./CONTRIBUTING.md); read them before changing behavior. Design
-constraints are in [docs/architecture.md](./docs/architecture.md), and suite
-boundaries plus evidence limits are in [docs/testing.md](./docs/testing.md).
+constraints and invariants are in
+[docs/requirements.md](./docs/requirements.md) and
+[docs/architecture.md](./docs/architecture.md), and suite boundaries plus
+evidence limits are in [docs/testing.md](./docs/testing.md).
 
 Do not weaken `tests/agent-loop.spec.ts` or the routing-guard tests to make a
 change pass: they are the prefix and bypass gates.

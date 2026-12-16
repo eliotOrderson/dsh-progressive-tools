@@ -11,6 +11,6 @@ State supported runtime versions, configuration/session impact, and any required
 - [ ] `pnpm run check`
 - [ ] `pnpm peers check`
 - [ ] Relevant request, routing, replay, and unload cases covered
-- [ ] Both READMEs, configuration, architecture, and changelog updated when behavior changes
+- [ ] Both READMEs and relevant docs under `docs/` updated when behavior changes
 
 Record actual results and any fixture or deployment limitations.
