@@ -43,6 +43,8 @@ export interface AgentState {
   overrides: readonly SessionToolOverride[]
   /** Effective disabled names: fixed and agent-scope names are excluded. */
   disabledNames: ReadonlySet<string>
+  /** The selected root is a PTC registry, whose bindings are not enumerable through `ctx.tools`. */
+  ptcRoot: boolean
   catalogDirty: boolean
   restored: boolean
   readonly guidance: Map<string, string>
@@ -86,6 +88,7 @@ export function ensureState(runtime: Runtime, agent: Agent): AgentState {
     disabled: [...runtime.config.disabledTools],
     overrides: [...runtime.readSessionOverrides(agent).tools],
     disabledNames: new Set(),
+    ptcRoot: false,
     catalogDirty: true,
     restored: false,
     guidance: new Map(),

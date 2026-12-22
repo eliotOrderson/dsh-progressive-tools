@@ -2,13 +2,12 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  appendPluginRecord,
-  pluginRecordOf,
   type PluginRecord,
   type Session,
   type SessionEvent,
   type SessionSeq,
 } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import type { ProjectionDefinition, SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection'
 import {
   canonicalOverrides,

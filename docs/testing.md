@@ -4,22 +4,24 @@
 
 Run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm run check`, and
 `pnpm peers check` before merge or release. `check` covers type checking, lint,
-tests, build, and package validation. Skipped cases are the PTC transport suite
-(its `ctx.ptcRuntime` fixture no longer matches the executor package seam), the
+tests, build, and package validation. Skipped cases are the
 `ToolsService.executionMode` scheduling assertion (that method moved to the
-executor pipeline), and a `run_code` budget case that needs a mounted PTC
-executor. CI runs the check on Node 22.19.0 and 24.
+executor pipeline) and a `run_code` budget case that needs a mounted PTC root.
+`ptc.spec.ts` guards that a PTC root's surface and generated SDK are left
+unchanged because DSH `0.3.0-rc.4` exposes no public API to enumerate its
+bindings. CI runs the check on Node `24.22.3` and `26.13.1`.
 
 ## Test boundaries
 
 The suites use the real `AgentLoop`, real scope binding (`createScope` plus
 `bindScopeParent`), and the real tool pipeline; they do not mock the registry.
 When adding a host-shape scenario, model the scope layering instead of
-registering everything globally. The PTC suite invokes the real registry
-bindings but does not launch an interpreter. The request suite intercepts
-streaming and needs no provider or credentials. `pnpm run baseline` is a
-character measurement, not a paid task run. `pnpm run test:coverage` is
-available but is separate from the release check.
+registering everything globally. The PTC suite mounts the real PTC root and
+checks that the plugin leaves its generated SDK unchanged without launching an
+interpreter. The request suite intercepts streaming and needs no provider or
+credentials. `pnpm run baseline` is a character measurement, not a paid task
+run. `pnpm run test:coverage` is available but is separate from the release
+check.
 
 The browser page suites run the shipped `client.js` against a minimal hook
 fixture and fake slot, locale, session, and remote services; they do not render

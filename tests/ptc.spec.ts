@@ -1,45 +1,44 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import PtcRuntime from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './support/session.js'
+import { mountCore } from './support/runtime.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import * as ProgressiveTools from '../src/index.js'
-import { executeOne } from './support/execute-one.js'
 
-// Exercise the real PTC bridge and log pipeline without a language interpreter.
+// Exercise the real PTC root without launching an interpreter.
 class BindingRuntime extends PtcRuntime {
   readonly isolation = 'fixture'
-  readonly language: string
-  behavior: (request: PtcRunRequest) => Promise<PtcRunResult> = async () => ({ logs: [] })
-
-  constructor(ctx: Context, config: { language: string }) {
-    super(ctx)
-    this.language = config.language
-  }
+  readonly language = 'typescript'
 
   resolve(request: PtcRunRequest): PtcRunSpec {
     return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? null }
   }
 
   run(spec: PtcRunSpec): Promise<PtcRunResult> {
-    return this.behavior(spec)
+    void spec
+    return Promise.resolve({ output: [] })
   }
 }
 
-// 0.2.2-rc.3 moved the PTC transport behind its own executor package; the fake
-// BindingRuntime these cases were written against no longer matches that seam.
-// Native mode is covered by the remaining suites.
-describe.skip.each(['ptc', 'both'] as const)('stable projection in %s mode', (mode) => {
-  it.each(['typescript', 'python'])('preserves the %s SDK, routes calls, and restores after reload', async (language) => {
+class ScopedReplRuntime extends BindingRuntime {
+  override get programFormat() {
+    return 'scoped-repl' as const
+  }
+}
+
+describe('PTC root registry', () => {
+  it('leaves the root surface and generated SDK unchanged', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(BindingRuntime, { language })
+    await mountCore(ctx, { root: 'none' })
+    await ctx.plugin(BindingRuntime)
     ctx.tools.register(defineTool({
       name: 'browser_open',
       description: 'Open a browser page',
@@ -47,68 +46,63 @@ describe.skip.each(['ptc', 'both'] as const)('stable projection in %s mode', (mo
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       execute: async args => `opened:${args.url}`,
     }))
-    const config = { groups: [{ id: 'browser', include: ['browser_*'] }] }
-    const plugin = await ctx.plugin(ProgressiveTools, config)
-    const session = Session.create(SessionId(`ptc-${mode}-${language}`))
-    session.append('turn/start', { turn: 1 })
-    session.append('step/start', { turn: 1, step: 1 })
-    const agent = { id: session.id, session } as Agent
+    const plugin = await ctx.plugin(ProgressiveTools, {
+      groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
+    })
+    const session = createTestSession(SessionId('ptc-root-guard'))
+    const agent = { id: session.id, session } as unknown as Agent
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { ctx: createScope(inner, agent).ctx })
     }, { inject: ['tools', 'systemPrompt'] }))
 
-    const assemble = () => ctx.systemPrompt.assemble({ agent, scope: agent })
-    const first = await assemble()
-    expect(first.tools.map(tool => tool.name).sort()).toEqual(mode === 'ptc'
-      ? ['run_code']
-      : ['run_code', 'tool_dispatch', 'tool_search'])
-    const sdk = first.sections.find(section => section.name === 'tools:sdk')?.text
+    const registry = new PtcToolRegistry(ctx, { name: 'run_code' })
+    const disposeRoot = registry.mountRoot()
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    const assembled = await ctx.systemPrompt.assemble({ agent, scope: agent, toolStep })
+    const sdk = assembled.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
+
+    expect(assembled.tools.map(tool => tool.name)).toEqual(['run_code'])
+    expect(sdk).toContain('browser_open')
     expect(sdk).toContain('tool_search')
     expect(sdk).toContain('tool_dispatch')
-    expect(sdk).not.toContain('browser_open')
-    expect(sdk).toContain(language === 'python' ? 'async def' : 'declare const tools')
+    expect(assembled.sections.some(section => section.name === 'dsh-progressive-tools:capabilities')).toBe(false)
+    expect(assembled.sections.some(section => section.name === 'dsh-progressive-tools:discovery')).toBe(false)
 
-    const signal = new AbortController().signal
-    const run = (id: string) => executeOne(ctx, {
-      callId: ToolCallId(id), name: 'run_code',
-      arguments: { code: 'fixture bindings', description: 'Exercise discovery and dispatch' },
-      agent, signal,
+    disposeRoot()
+    await plugin.dispose()
+  })
+})
+
+describe('PTC SDK rendering', () => {
+  it('regenerates tools:sdk with the runtime program format', async () => {
+    const ctx = new Context()
+    await mountCore(ctx)
+    await ctx.plugin(ScopedReplRuntime)
+    ctx.tools.register(defineTool({
+      name: 'browser_open',
+      description: 'Open a browser page',
+      parameters: { url: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async args => `opened:${args.url}`,
+    }))
+    const plugin = await ctx.plugin(ProgressiveTools, {
+      groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
-    const runtime = ctx.ptcRuntime as BindingRuntime
-    runtime.behavior = async (request) => {
-      const bindings = request.bindings[0]!.functions
-      await expect(bindings.browser_open!({ url: 'example' })).rejects.toThrow('deferred')
-      await bindings.tool_search!({ query: 'browser_open' })
-      const value = await bindings.tool_dispatch!({ tool: 'browser_open', arguments: { url: 'example' } })
-      expect(value).toMatchObject({ tool: 'browser_open', value: 'opened:example' })
-      expect(value).not.toHaveProperty('content')
-      await expect(bindings.tool_dispatch!({ tool: 'browser_open', arguments: {} })).rejects.toThrow()
-      return { logs: [], value }
-    }
-    expect((await run('discover')).isError).toBe(false)
-    const second = await assemble()
-    expect(JSON.stringify(second.tools)).toBe(JSON.stringify(first.tools))
-    expect(second.sections).toEqual(first.sections)
-    expect(session.snapshotEvents().some(event => {
-      const record = event as unknown as { type: string; data?: { name?: string; isError?: boolean } }
-      return record.type === 'tool/ptc-dispatch'
-        && record.data?.name === 'tool_search' && !record.data.isError
-    })).toBe(true)
+    const session = createTestSession(SessionId('sdk-format'))
+    const agent = {} as Agent
+    await ctx.plugin(Object.assign((inner: Context) => {
+      Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
+    }, { inject: ['tools', 'systemPrompt'] }))
+    ctx.systemPrompt.section({ name: 'tools:sdk', order: 1000, text: 'stale' })
+    emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    const assembled = await ctx.systemPrompt.assemble({ agent, scope: agent, toolStep })
+    const sdk = assembled.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
+
+    expect(sdk).toContain('declare const tools')
+    expect(sdk).toContain('the program to execute')
+    expect(sdk).not.toContain('the body of an async TypeScript function')
 
     await plugin.dispose()
-    const unloaded = await assemble()
-    expect(unloaded.sections.find(section => section.name === 'tools:sdk')?.text).toContain('browser_open')
-    await ctx.plugin(ProgressiveTools, config)
-    runtime.behavior = async (request) => {
-      const value = await request.bindings[0]!.functions.tool_dispatch!({
-        tool: 'browser_open', arguments: { url: 'restored' },
-      })
-      expect(value).toMatchObject({ value: 'opened:restored' })
-      return { logs: [], value }
-    }
-    expect((await run('restored')).isError).toBe(false)
-    expect((await assemble()).sections).toEqual(first.sections)
-    session.append('step/end', { turn: 1, step: 1 })
-    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   })
 })

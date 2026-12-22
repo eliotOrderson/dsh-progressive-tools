@@ -3,8 +3,8 @@
 | Symptom | Check and recovery |
 | --- | --- |
 | Plugin absent from config dump | Verify the selected profile, source build authorization, and bundle installation; restart that profile. |
-| Host rejects the plugin as incompatible | Install the release that targets host `0.2.2-rc.5`; align the host/plugin pair instead of suppressing the check. |
-| Type/import errors after host upgrade | Compare exact core peer versions with `0.2.2-rc.5`; align the host/plugin pair rather than suppressing type checks. |
+| Host rejects the plugin as incompatible | Install the release that targets host `0.3.0-rc.4`; align the host/plugin pair instead of suppressing the check. |
+| Type/import errors after host upgrade | Compare exact core peer versions with `0.3.0-rc.4`; align the host/plugin pair rather than suppressing type checks. |
 | Duplicate `tool_search` registration | Remove duplicate discovery plugins or configure distinct search and dispatch names. |
 | Empty catalog | Verify providers registered their tools in this agent's scope. Tools already directly visible are excluded from the deferred catalog. |
 | Search returns no match | Browse `status`, then query an exact name; add explicit groups and multilingual aliases for recurring vocabulary gaps. |

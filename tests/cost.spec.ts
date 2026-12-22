@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { assembleContextFor, emitAgentEvent } from '@deepseek-ai/dsh-agent'
+import { emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './support/session.js'
+import { mountCore } from './support/runtime.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { attributeTarget, buildBaselineReport, costFromUsage } from '../src/eval/baseline.js'
 import { definitionFingerprint } from '../src/protocol/projection.js'
 import { summarizeGroup } from '../src/eval/report.js'
 import * as ProgressiveTools from '../src/index.js'
 import type { Config as ProgressiveConfig } from '../src/index.js'
 import { executeOne } from './support/execute-one.js'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 
 const signal = new AbortController().signal
 
@@ -32,9 +32,7 @@ function textTool(name: string, text = `ran:${name}`, description = `${name} fix
 
 async function setup(overrides: ProgressiveConfig = {}, tools: ReturnType<typeof textTool>[] = []) {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
+  await mountCore(ctx)
   for (const tool of tools) ctx.tools.register(tool)
   for (const name of ['browser_open', 'browser_click', 'db_query']) {
     if (ctx.tools.get(name) === undefined) ctx.tools.register(textTool(name))
@@ -46,7 +44,7 @@ async function setup(overrides: ProgressiveConfig = {}, tools: ReturnType<typeof
     ],
     ...overrides,
   })
-  const session = Session.create(SessionId(`cost-${Math.random().toString(16).slice(2)}`))
+  const session = createTestSession(SessionId(`cost-${Math.random().toString(16).slice(2)}`))
   const agent = {} as Agent
   await ctx.plugin(Object.assign((inner: Context) => {
     Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
@@ -368,9 +366,7 @@ describe('search and dispatch cost', () => {
 
   it('preserves non-text blocks and target errors', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
+    await mountCore(ctx)
     ctx.tools.register(defineTool({
       name: 'browser_open',
       description: 'Open',
@@ -388,7 +384,7 @@ describe('search and dispatch cost', () => {
     await ctx.plugin(ProgressiveTools, {
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
-    const session = Session.create(SessionId('cost-blocks'))
+    const session = createTestSession(SessionId('cost-blocks'))
     const agent = {} as Agent
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
@@ -439,7 +435,7 @@ describe('search and dispatch cost', () => {
     }, 'budget-read')
     expect(read.isError).toBe(false)
     if (!read.isError) expect(JSON.stringify(read.value)).toContain('FAIL')
-    const other = Session.create(SessionId('cost-other-agent'))
+    const other = createTestSession(SessionId('cost-other-agent'))
     const outsider = {} as Agent
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(outsider, { id: other.id, session: other, ctx: createScope(inner, outsider).ctx })

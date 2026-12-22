@@ -129,10 +129,11 @@ function registerStableTools(runtime: Runtime): void {
     // Prepare lazily so calls arriving before the first assembly or
     // agent/created event are still classified against the deferred catalog.
     const state = prepareStableState(runtime, agent)
+    if (state.ptcRoot) return undefined
     if (state.disabledNames.has(execution.name)) {
       return `tool ${JSON.stringify(execution.name)} is not available`
     }
-    if (execution.parent !== undefined && runtime.authorizedProxyParents.has(execution.parent)) {
+    if (execution.parent !== undefined && runtime.authorizedProxyParents.has(execution.parent.token)) {
       runtime.authorizedProxyParents.add(execution.token)
       return undefined
     }

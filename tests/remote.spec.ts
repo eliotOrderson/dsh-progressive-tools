@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { mountCore } from './support/runtime.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ProgressiveTools from '../src/index.js'
 import { resolveConfig } from '../src/index.js'
 import { catalogSnapshot, ProgressiveToolsCatalog } from '../src/host/remote.js'
@@ -37,6 +37,18 @@ describe('catalogSnapshot', () => {
     expect(snapshot.tools.map(entry => entry.name)).toEqual(['bash', 'read', 'tool_dispatch', 'tool_search'])
     expect(snapshot.tools.filter(entry => entry.fixed).map(entry => entry.name)).toEqual(['tool_dispatch', 'tool_search'])
     expect(snapshot.tools.filter(entry => entry.enabled).map(entry => entry.name)).toEqual(['read', 'tool_dispatch', 'tool_search'])
+  })
+
+  it('ships the JSON-safe search index the page ranks with', () => {
+    const snapshot = catalogSnapshot(
+      [schema('read'), schema('bash'), schema('run_code')],
+      resolveConfig({ alwaysVisible: ['read'], disabledTools: ['bash'] }),
+    )
+    expect(snapshot.search.tools.map(tool => tool.name).sort()).toEqual(['bash', 'read'])
+    expect(snapshot.search.tools.every(tool => tool.searchText.length > 0)).toBe(true)
+    expect(snapshot.search.groups.length).toBeGreaterThan(0)
+    expect(snapshot.search.totalEstimatedTokens).toBeGreaterThan(0)
+    expect(JSON.parse(JSON.stringify(snapshot.search))).toEqual(snapshot.search)
   })
 
   it('attaches shared group metadata to every tool', () => {
@@ -97,8 +109,7 @@ describe('catalogSnapshot', () => {
 describe('catalog Remote', () => {
   it('exposes the live registry through the provided namespace', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     for (const name of ['read', 'bash', 'mystery']) ctx.tools.register(tool(name))
     const config = resolveConfig({ alwaysVisible: ['read', 'bash'] })
     const plugin = ctx.plugin(ProgressiveTools, { alwaysVisible: ['read', 'bash'] })
@@ -138,8 +149,7 @@ describe('catalog Remote', () => {
 
   it('includes preset tools hidden from the agent scope by the stable restriction', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     ctx.tools.register(tool('read'))
     const presetKey = {}
     await ctx.plugin(Object.assign((inner: Context) => {
@@ -166,8 +176,7 @@ describe('catalog Remote', () => {
 
   it('marks agent-scope tools enabled because no restriction can hide them', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     const agent = {} as Agent
     await ctx.plugin(Object.assign((inner: Context) => {
       const scope = createScope(inner, agent)
@@ -218,8 +227,7 @@ describe('catalog Remote', () => {
 
   it('reports a missing config editor instead of claiming a save', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     const plugin = ctx.plugin(ProgressiveTools, {})
     await plugin
     const remote = (ctx as unknown as { get(name: string): unknown }).get('progressiveTools') as ProgressiveToolsCatalog
@@ -230,8 +238,7 @@ describe('catalog Remote', () => {
 
   it('writes the selected list through the config editor and reports it', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     let written: unknown
     ctx.provide('configEditor', {
       edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
@@ -253,8 +260,7 @@ describe('catalog Remote', () => {
 
   it('writes both surface lists and filters fixed and agent-scope names', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     const agent = {} as Agent
     ctx.provide('agents', { list: () => [agent] })
     let written: unknown
@@ -286,8 +292,7 @@ describe('catalog Remote', () => {
 
   it('preserves ignored disabled entries so a save cannot re-enable them for another agent', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     const agent = {} as Agent
     ctx.provide('agents', { list: () => [agent] })
     let written: unknown
@@ -320,8 +325,7 @@ describe('catalog Remote', () => {
 
   it('rejects wildcard disabled names instead of silently writing an inert entry', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     let edited = false
     ctx.provide('configEditor', {
       edit: async () => { edited = true },
@@ -337,8 +341,7 @@ describe('catalog Remote', () => {
 
   it('re-reads the config provider so a live save is visible immediately', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await mountCore(ctx)
     ctx.tools.register(tool('read'))
     ctx.tools.register(tool('bash'))
     let current = resolveConfig({ alwaysVisible: ['read'], disabledTools: ['bash'] })

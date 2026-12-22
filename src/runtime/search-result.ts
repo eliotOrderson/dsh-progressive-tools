@@ -137,7 +137,7 @@ function stableSearchResult(
   }
   const allDiscovered = new Set(state.discovered)
   for (const name of newlyDiscovered) allDiscovered.add(name)
-  const stableSchemas = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
+  const stableSchemas = cloneSchemas(state.agent.ctx.tools.getAll(state.agent))
     .filter(schema => state.stableNames?.has(schema.name))
   const estimatedVisibleTokens = stableSchemas.reduce(
     (total, schema) => total + estimateSchemaTokens(schema, config.charactersPerToken),

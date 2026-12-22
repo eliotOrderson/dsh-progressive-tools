@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
+import { buildCatalog } from '../src/catalog/build.js'
+import { searchTools } from '../src/catalog/search.js'
+import { resolveConfig } from '../src/config/resolve.js'
 import { classifyTools } from '../src/shared/classify.js'
+import { indexFromCatalog } from '../src/shared/search-catalog.js'
 
 const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 const PACKAGE = '@mr.robot/dsh-progressive-tools'
@@ -139,10 +143,17 @@ function setupPage(
 ) {
   const base = { ...catalog, ...overrides }
   const classified = classifyTools(base.tools.map(tool => tool.name))
+  const config = resolveConfig({})
+  const search = indexFromCatalog(buildCatalog(
+    base.tools.map(tool => ({ name: tool.name, description: tool.description, parameters: {} })),
+    config.groups,
+    config.charactersPerToken,
+  ))
   const served = legacySnapshot ? base : {
     ...base,
     groups: classified.groups,
     tools: base.tools.map(tool => ({ ...tool, group: classified.groupOf.get(tool.name) ?? 'plugin:other' })),
+    search,
   }
   const localeDictionaries: Record<string, Record<string, string>> = {}
   const writes: Write[] = []
@@ -884,5 +895,143 @@ describe('management page client', () => {
       { visible: [], disabled: [] },
       { visible: ['bash'], disabled: [] },
     ])
+  })
+
+  it('filters the sections with the search ranking without changing states', async () => {
+    const { registration, runtime, writes } = setupPage()
+    let tree = await renderPage(registration, runtime)
+    const input = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    if (input === undefined) throw new Error('search input missing')
+    ;(input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'commands' } })
+    tree = renderAgain(registration, runtime)
+    expect(headingsOf(tree)).toEqual(['Enabled 0', 'Deferred catalog 1', 'Disabled 0'])
+    expect(controlOf(tree, 'bash')).toBeDefined()
+    expect(controlOf(tree, 'read')).toBeUndefined()
+    expect(controlOf(tree, 'tool_search')).toBeUndefined()
+    expect(stateOf(tree, 'bash')).toBe('pending')
+    expect(writes).toHaveLength(0)
+  })
+
+  it('shows an empty message when no tool matches the query', async () => {
+    const { registration, runtime } = setupPage()
+    let tree = await renderPage(registration, runtime)
+    const input = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    if (input === undefined) throw new Error('search input missing')
+    ;(input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'zzzz' } })
+    tree = renderAgain(registration, runtime)
+    expect(texts(tree).join('')).toContain('No matching tools.')
+    expect(stateControls(tree)).toHaveLength(0)
+    expect(headingsOf(tree)).toHaveLength(0)
+  })
+
+  it('clears the search from the field control', async () => {
+    const { registration, runtime } = setupPage()
+    let tree = await renderPage(registration, runtime)
+    expect(findAll(tree, node => node.type === 'button' && node.props.className === 'dpt-search-clear')).toHaveLength(0)
+    const input = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    if (input === undefined) throw new Error('search input missing')
+    ;(input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'commands' } })
+    tree = renderAgain(registration, runtime)
+    const clear = findAll(tree, node => node.type === 'button' && node.props.className === 'dpt-search-clear')[0]
+    if (clear === undefined) throw new Error('search clear button missing')
+    ;(clear.props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    const cleared = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    expect(cleared?.props.value).toBe('')
+    expect(findAll(tree, node => node.type === 'button' && node.props.className === 'dpt-search-clear')).toHaveLength(0)
+    expect(headingsOf(tree)).toEqual(['Enabled 2', 'Deferred catalog 1', 'Disabled 0'])
+  })
+
+  it('locks search results open and restores the collapsed catalog after clearing', async () => {
+    const { registration, runtime } = setupPage()
+    let tree = await renderPage(registration, runtime, false)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]?.props['aria-expanded']).toBe(false)
+    const input = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    if (input === undefined) throw new Error('search input missing')
+    ;(input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'commands' } })
+    tree = renderAgain(registration, runtime)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]?.props['aria-expanded']).toBe(true)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-body')).toHaveLength(1)
+    for (const className of ['dpt-catalog-toggle', 'dpt-section-toggle', 'dpt-group-toggle']) {
+      const toggles = findAll(tree, node => node.props.className === className)
+      expect(toggles.length).toBeGreaterThan(0)
+      expect(toggles.every(node => node.props.disabled === true)).toBe(true)
+    }
+    const clear = findAll(tree, node => node.type === 'button' && node.props.className === 'dpt-search-clear')[0]
+    if (clear === undefined) throw new Error('search clear button missing')
+    ;(clear.props.onClick as () => void)()
+    tree = renderAgain(registration, runtime)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]?.props['aria-expanded']).toBe(false)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]?.props.disabled).not.toBe(true)
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-body')).toHaveLength(0)
+  })
+
+  it('orders multi-hit results by the search ranking', async () => {
+    const tools = [
+      { name: 'bash', description: 'Runs shell commands.', fixed: false, fixedReason: null, enabled: false, disabled: false },
+      { name: 'terminal_send', description: 'Sends commands to a running terminal.', fixed: false, fixedReason: null, enabled: false, disabled: false },
+      { name: 'read', description: 'Reads files.', fixed: false, fixedReason: null, enabled: true, disabled: false },
+      { name: 'tool_search', description: 'Finds tools.', fixed: true, fixedReason: 'plugin', enabled: true, disabled: false },
+    ]
+    const { registration, runtime } = setupPage({ tools })
+    let tree = await renderPage(registration, runtime)
+    const input = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    if (input === undefined) throw new Error('search input missing')
+    ;(input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'commands' } })
+    tree = renderAgain(registration, runtime)
+    const config = resolveConfig({})
+    const expected = searchTools(
+      buildCatalog(
+        tools.map(tool => ({ name: tool.name, description: tool.description, parameters: {} })),
+        config.groups,
+        config.charactersPerToken,
+      ),
+      'commands',
+      Number.MAX_SAFE_INTEGER,
+    ).map(match => match.name)
+    expect(expected.length).toBeGreaterThanOrEqual(2)
+    const rows = findAll(tree, node => node.props.className === 'dpt-row')
+      .map(row => texts(findAll(row, node => node.props.className === 'dpt-row-name-text')[0] ?? {}).join(''))
+    expect(rows).toEqual(expected)
+  })
+
+  it('keeps a fixed tool visible when it matches the query', async () => {
+    const { registration, runtime } = setupPage()
+    let tree = await renderPage(registration, runtime)
+    const input = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    if (input === undefined) throw new Error('search input missing')
+    ;(input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'finds' } })
+    tree = renderAgain(registration, runtime)
+    expect(headingsOf(tree)).toEqual(['Enabled 1', 'Deferred catalog 0', 'Disabled 0'])
+    expect(controlOf(tree, 'tool_search')).toBeDefined()
+    expect(controlOf(tree, 'bash')).toBeUndefined()
+    expect(controlOf(tree, 'read')).toBeUndefined()
+  })
+
+  it('renders the search field and filters in the configured locale', async () => {
+    const { registration, runtime } = setupPage({}, undefined, false, 'zh')
+    let tree = await renderPage(registration, runtime)
+    const input = findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')[0]
+    if (input === undefined) throw new Error('search input missing')
+    expect(input.props['aria-label']).toBe('搜索工具')
+    expect(input.props.placeholder).toBe('搜索工具名称或功能')
+    ;(input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'commands' } })
+    tree = renderAgain(registration, runtime)
+    expect(headingsOf(tree)).toEqual(['已启用 0', '按需目录 1', '已禁用 0'])
+    expect(controlOf(tree, 'bash')).toBeDefined()
+  })
+
+  it('hides the search field when an older host omits the search index', async () => {
+    const { registration, runtime } = setupPage({}, undefined, false, 'en', true)
+    let tree = await renderPage(registration, runtime)
+    expect(findAll(tree, node => node.type === 'input' && node.props.className === 'dpt-search')).toHaveLength(0)
+    expect(headingsOf(tree)).toEqual(['Enabled 2', 'Deferred catalog 1', 'Disabled 0'])
+    expect(overviewItemsOf(tree)).toEqual(['Enabled 2', 'Deferred 1', 'Disabled 0'])
+    tree = expandAllGroups(registration, runtime, tree)
+    expect(controlOf(tree, 'bash')).toBeDefined()
+    expect(controlOf(tree, 'read')).toBeDefined()
+    expect(controlOf(tree, 'tool_search')).toBeDefined()
+    expect(findAll(tree, node => node.props.className === 'dpt-catalog-toggle')[0]?.props.disabled).not.toBe(true)
+    expect(findAll(tree, node => node.props.className === 'dpt-section-toggle').every(node => node.props.disabled !== true)).toBe(true)
   })
 })

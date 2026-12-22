@@ -1,25 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { assembleContextFor, emitAgentEvent } from '@deepseek-ai/dsh-agent'
+import { emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './support/session.js'
+import { mountCore } from './support/runtime.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { buildBaselineReport, markSize } from '../src/eval/baseline.js'
 import * as ProgressiveTools from '../src/index.js'
 import { executeOne } from './support/execute-one.js'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 
 const signal = new AbortController().signal
 const body = 'payload '.repeat(1_500)
 
 async function measure(legacyResults: boolean): Promise<{ value: string; content: string }> {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
+  await mountCore(ctx)
   ctx.tools.register(defineTool({
     name: 'browser_open',
     description: 'Open a page',
@@ -34,7 +32,7 @@ async function measure(legacyResults: boolean): Promise<{ value: string; content
     legacyResults,
     groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
   })
-  const session = Session.create(SessionId(`baseline-${legacyResults ? 'legacy' : 'current'}`))
+  const session = createTestSession(SessionId(`baseline-${legacyResults ? 'legacy' : 'current'}`))
   const agent = {} as Agent
   await ctx.plugin(Object.assign((inner: Context) => {
     Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
@@ -75,7 +73,7 @@ describe('deterministic volume baseline', () => {
     expect(currentProgram.characters).toBeLessThan(legacyProgram.characters)
     const report = buildBaselineReport({
       pluginVersion: '0.8.0',
-      hostVersion: '0.2.2-rc.5',
+      hostVersion: '0.3.0-rc.4',
       config: { mode: 'stable-proxy', legacyResults: false, resultBudget: false },
       catalogToolCount: 1,
       omittedDefinitionTokens: 1,

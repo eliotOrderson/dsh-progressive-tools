@@ -13,9 +13,10 @@ interface ToolSdkSchema extends ToolSchemaView {
   readonly output: JsonSchemaNode
 }
 
+type SdkProgramFormat = 'function-body' | 'repl' | 'script' | 'scoped-repl'
+
 interface SdkRenderers {
-  readonly renderToolsSdk: (schemas: readonly ToolSdkSchema[]) => string
-  readonly renderToolsSdkPy: (schemas: readonly ToolSdkSchema[]) => string
+  readonly renderToolsSdk: (schemas: readonly ToolSdkSchema[], programFormat?: SdkProgramFormat) => string
 }
 
 // 0.2.1-rc.3 moved the SDK renderers out of dsh-tools into the PTC executor
@@ -27,9 +28,9 @@ function sdkRenderersOf(): SdkRenderers | undefined {
   if (sdkRenderers !== undefined) return sdkRenderers
   try {
     const load = createRequire(import.meta.url)
-    const loaded = load('@deepseek-ai/dsh-tool-executor-ptc') as Partial<SdkRenderers>
-    if (typeof loaded.renderToolsSdk !== 'function' || typeof loaded.renderToolsSdkPy !== 'function') return undefined
-    sdkRenderers = { renderToolsSdk: loaded.renderToolsSdk, renderToolsSdkPy: loaded.renderToolsSdkPy }
+    const loaded = load('@deepseek-ai/dsh-tool-registry-ptc') as Partial<SdkRenderers>
+    if (typeof loaded.renderToolsSdk !== 'function') return undefined
+    sdkRenderers = { renderToolsSdk: loaded.renderToolsSdk }
     return sdkRenderers
   } catch {
     return undefined
@@ -55,7 +56,19 @@ export function shapeSdkSection(
   }
   const renderers = sdkRenderersOf()
   if (renderers === undefined) return text
-  return text.includes('```python') ? renderers.renderToolsSdkPy(schemas) : renderers.renderToolsSdk(schemas)
+  if (schemas.length === 0) return text
+  const ctx = state.agent.ctx as unknown as { get?: (name: string) => unknown }
+  const runtime = typeof ctx.get === 'function' ? ctx.get('ptcRuntime') : undefined
+  const format = typeof runtime === 'object' && runtime !== null
+    ? Reflect.get(runtime, 'programFormat')
+    : undefined
+  const programFormat = format === 'function-body'
+    || format === 'repl'
+    || format === 'script'
+    || format === 'scoped-repl'
+    ? format
+    : undefined
+  return renderers.renderToolsSdk(schemas, programFormat)
 }
 
 function exactGuidanceForDeferredTool(sectionName: string, deferredNames: ReadonlySet<string>): boolean {

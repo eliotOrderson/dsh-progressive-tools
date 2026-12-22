@@ -64,10 +64,12 @@ export function install(ctx: Context, input: Config): void {
     dispatchContent: new Map(),
     // Dispatch runs a deferred tool through the same ordered policy pipeline a
     // direct call uses. The registry fallback keeps catalog tools resolvable even
-    // when the stable surface restricts them away from the model's view.
+    // when the stable surface restricts them away from the model's view. Nested
+    // targets are deferred tools outside the outer step's declarations, so the
+    // source resolves them from the live registry instead of applying toolStep.
     pipeline: new ToolExecutionPipeline(ctx, {
-      get: (name, scope, toolSet) =>
-        ctx.tools.executable(name, scope, toolSet) ?? ancestorTool(runtime, name, scope) ?? globalTool(runtime, name),
+      get: (name, scope, _toolStep) =>
+        ctx.tools.get(name, scope) ?? ancestorTool(runtime, name, scope) ?? globalTool(runtime, name),
     }),
     restrictionMutationDepth: 0,
     readPatterns,

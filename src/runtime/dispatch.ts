@@ -5,7 +5,7 @@
 
 import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { PtcDispatchEventData, PtcDispatchLog, PtcDispatchStartEventData } from '@deepseek-ai/dsh-tool-executor-ptc'
+import type { PtcDispatchEventData, PtcDispatchLog, PtcDispatchStartEventData } from '@deepseek-ai/dsh-tool-registry-ptc'
 import type { InferValue, ToolExecution, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { scopeChainOf, scopeTarget } from '@deepseek-ai/dsh-scope'
 import { isRecord } from '../protocol/events.js'
@@ -20,7 +20,7 @@ type ProxyResult = InferValue<typeof proxyResultSchema>
 
 /** Registry fallback so a deferred tool stays resolvable off the stable surface. */
 export function globalTool(runtime: Runtime, name: string) {
-  return runtime.ctx.tools.definitions(undefined).find(definition => definition.name === name)
+  return runtime.ctx.tools.getAll().find(definition => definition.name === name)
 }
 
 // A preset mounts most tool plugins in an ancestor scope of the agent, and the
@@ -136,12 +136,12 @@ export async function executeDispatch(
         signal: exec.signal,
         callId,
         rootCallId: exec.rootCallId,
-        parent: exec.token,
+        parent: { token: exec.token, host: exec.host },
         schema: definition,
         name: target.tool,
         arguments: target.arguments,
         agent: exec.agent,
-        ...exec.toolSet === undefined ? {} : { toolSet: exec.toolSet },
+        ...exec.toolStep === undefined ? {} : { toolStep: exec.toolStep },
       })
       nested = prepared.kind === 'dispatch'
         ? await runtime.pipeline.complete(prepared.exec, await runtime.pipeline.dispatch(prepared.exec))

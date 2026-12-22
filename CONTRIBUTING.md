@@ -5,7 +5,7 @@ agents must also follow [AGENTS.md](./AGENTS.md).
 
 ## Development setup
 
-- Node.js `^22.19.0` or `>=24.0.0`, pnpm 11.
+- Node.js `^24.22.3` or `>=26.13.1`, pnpm 11.
 
 ```sh
 pnpm install

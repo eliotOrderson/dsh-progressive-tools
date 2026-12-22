@@ -36,9 +36,15 @@ export function registerEvents(runtime: Runtime): void {
     const state = stable
       ? prepareStableState(runtime, agent)
       : prepareDynamicState(runtime, agent, latestTurn(agent))
+    if (state.ptcRoot) {
+      return {
+        ...resolved,
+        sections: resolved.sections.filter(section => section.name !== 'dsh-progressive-tools:discovery'),
+      }
+    }
     const visibleNames = stable
       ? new Set([...state.stableNames ?? [], 'run_code'])
-      : new Set(agent.ctx.tools.schemas(agent).map(schema => schema.name))
+      : new Set(agent.ctx.tools.getAll(agent).map(definition => definition.name))
     // Fixed and agent-scope names cannot be hidden, so their guidance stays.
     const disabledNames = state.disabledNames
     const deferredNames = stable
@@ -129,6 +135,7 @@ export function registerEvents(runtime: Runtime): void {
     const agent = exec.agent
     if (agent === undefined || result.isError) return
     const state = ensureState(runtime, agent)
+    if (state.ptcRoot) return
     if (exec.name === runtime.config.toolName) {
       if (runtime.config.mode === 'stable-proxy') {
         for (const name of discoveredFromSearchValue(result.value) ?? []) state.discovered.add(name)

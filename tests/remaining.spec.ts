@@ -6,14 +6,14 @@ import PtcRuntime from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './support/session.js'
+import { mountCore } from './support/runtime.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { HOST_DEFERRED_FIELD, probeDeferredProtocol } from '../src/protocol/deferred.js'
 import { compareOfflineArms, redactedFixtureCost } from '../src/eval/offline.js'
 import * as ProgressiveTools from '../src/index.js'
 import { executeOne } from './support/execute-one.js'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 
 const signal = new AbortController().signal
 
@@ -33,7 +33,7 @@ function textTool(name: string, text = `ran:${name}`) {
 class BindingRuntime extends PtcRuntime {
   readonly isolation = 'fixture'
   readonly language: string
-  behavior: (request: PtcRunRequest) => Promise<PtcRunResult> = async () => ({ logs: [] })
+  behavior: (request: PtcRunRequest) => Promise<PtcRunResult> = async () => ({ output: [] })
 
   constructor(ctx: Context, config: { language?: string }) {
     super(ctx)
@@ -55,9 +55,7 @@ async function surface(options: {
   mode?: 'native' | 'both'
 }) {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
+  await mountCore(ctx)
   if (options.mode === 'both') await ctx.plugin(BindingRuntime, { language: 'typescript' })
   for (const tool of options.tools) ctx.tools.register(tool)
   await ctx.plugin(ProgressiveTools, {
@@ -67,7 +65,7 @@ async function surface(options: {
     ],
     ...options.config,
   })
-  const session = Session.create(SessionId(`remaining-${Math.random().toString(16).slice(2)}`))
+  const session = createTestSession(SessionId(`remaining-${Math.random().toString(16).slice(2)}`))
   const agent = {} as Agent
   await ctx.plugin(Object.assign((inner: Context) => {
     Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
@@ -110,8 +108,8 @@ describe('remaining cost work', () => {
     expect(coding.filter(pattern => pattern === 'bash')).toHaveLength(1)
   })
 
-  // run_code budget shaping needs the PTC executor package, which this native
-  // composition does not mount; the stable-surface behaviour is covered above.
+  // run_code budget shaping needs a PTC root, which is unsupported in DSH
+  // 0.3.0-rc.4; the stable-surface behaviour is covered above.
   it.skip('budgets run_code model text and leaves the program value intact', async () => {
     const body = 'payload '.repeat(2_000)
     const hosted = await surface({
@@ -126,7 +124,7 @@ describe('remaining cost work', () => {
         arguments: {},
       })
       expect(JSON.stringify(value).length).toBeGreaterThan(body.length)
-      return { logs: [], value }
+      return { output: [], value }
     }
     await executeOne(hosted.ctx, {
       signal,
@@ -154,9 +152,7 @@ describe('remaining cost work', () => {
   it('reports an aborted dispatch without running the target body', async () => {
     let ran = false
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
+    await mountCore(ctx)
     ctx.tools.register(defineTool({
       name: 'browser_open',
       description: 'Open',
@@ -170,7 +166,7 @@ describe('remaining cost work', () => {
     await ctx.plugin(ProgressiveTools, {
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
-    const session = Session.create(SessionId('remaining-abort'))
+    const session = createTestSession(SessionId('remaining-abort'))
     const agent = {} as Agent
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
@@ -204,9 +200,7 @@ describe('remaining cost work', () => {
       markReady = resolve
     })
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
+    await mountCore(ctx)
     ctx.tools.register(defineTool({
       name: 'browser_open',
       description: 'Open',
@@ -231,7 +225,7 @@ describe('remaining cost work', () => {
     await ctx.plugin(ProgressiveTools, {
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
-    const session = Session.create(SessionId('remaining-cancel'))
+    const session = createTestSession(SessionId('remaining-cancel'))
     const agent = {} as Agent
     await ctx.plugin(Object.assign((inner: Context) => {
       Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
@@ -290,7 +284,7 @@ describe('remaining cost work', () => {
     })
     // The stable surface restricts deferred tools away from the agent view; the
     // host registry still carries their declaration, which is what this probes.
-    const projected = hosted.ctx.tools.schemas(undefined).find(tool => tool.name === 'browser_open')
+    const projected = hosted.ctx.tools.getAll().find(tool => tool.name === 'browser_open')
     expect(projected?.deferLoading).toBe(true)
     const probe = probeDeferredProtocol(Object.keys(projected ?? {}))
     expect(probe).toMatchObject({ supported: true, field: HOST_DEFERRED_FIELD })

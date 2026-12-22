@@ -8,13 +8,11 @@ import LlmRuntime, {
 } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
-import SessionProjection from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ProgressiveTools from '../src/index.js'
 import { executeOne } from './support/execute-one.js'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { mountCore } from './support/runtime.js'
 
 const signal = new AbortController().signal
 
@@ -59,11 +57,7 @@ function systemOf(request: GenerateOptions | undefined): string {
 describe('AgentLoop request integration', () => {
   it('sends a minimal first request and preserves the exact tool prefix after discovery', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LlmRuntime)
     for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
@@ -145,11 +139,7 @@ describe('AgentLoop request integration', () => {
 
   it('applies a volatile surface change on the next request without a reload', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LlmRuntime)
     for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
@@ -213,11 +203,7 @@ describe('AgentLoop request integration', () => {
 
   it('applies a volatile disabled-tool change without changing the tool prefix', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LlmRuntime)
     for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
@@ -297,11 +283,7 @@ describe('AgentLoop request integration', () => {
 
   it('restores a stable tool when it leaves the disabled list', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LlmRuntime)
     ctx.tools.register(fixtureTool('browser_open'))
@@ -349,11 +331,7 @@ describe('AgentLoop request integration', () => {
 
   it('does not promote late registrations after a disabled-only change', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LlmRuntime)
     for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
@@ -425,11 +403,7 @@ describe('AgentLoop request integration', () => {
 
   it('keeps the deferred catalog after a registry change', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LlmRuntime)
     for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
@@ -502,11 +476,7 @@ describe('AgentLoop request integration', () => {
 
   it('dispatches a deferred tool registered in an ancestor scope', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LlmRuntime)
     ctx.tools.register(fixtureTool('browser_open'))

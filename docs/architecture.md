@@ -6,12 +6,17 @@ Goals, terminology, and invariants live in
 
 ## Runtime baseline
 
-The plugin targets host `0.2.2-rc.5` and pins its core peers exactly. Calls use
+The plugin targets host `0.3.0-rc.4` and pins its core peers exactly. Calls use
 `ToolCallId`; replay reads `session.snapshotEvents()`. Host schemas may carry
 `deferLoading`, but this plugin narrows the agent-scoped view with
 `tools.restrict()` instead of relying on provider-native deferred content
 blocks: a route without tool updates would materialize the flag and send the
 whole schema.
+
+The plugin requires a native root registry. A PTC root registry exposes only
+`run_code` through `ctx.tools.getAll()`/`get()` and offers no public API for
+its program bindings, so the plugin detects that root and leaves its tool
+surface and generated SDK unchanged.
 
 Only public Harness extension points are used: `ctx.systemPrompt.section()`,
 the `system-prompt/assemble` waterfall, `ctx.tools.restrict()`,
@@ -33,8 +38,9 @@ restriction admits only the stable names, so the host's prompt provider and the
 step's tool admission see the small surface while dispatch resolves a deferred
 definition from the registry. Tools registered in the agent's own scope cannot
 be restricted away, so they are always part of the stable surface and never
-enter the deferred catalog. In Code Mode and `both` mode the `tools:sdk`
-section is regenerated from the same names.
+enter the deferred catalog. The `tools:sdk` section is regenerated from the
+enumerable definitions with the active PTC runtime's program format; a PTC
+root itself is left untouched because its bindings are not enumerable.
 
 The global direct candidate set never grows after the first assembly.
 `tools/change` marks the catalog dirty and the next prepare rebuilds the
@@ -235,7 +241,8 @@ The Host half exposes the global catalog and write methods
 `progressiveTools/sessionCatalog`, `progressiveTools/setSessionTool`, and
 `progressiveTools/clearSessionTools`. Global catalogs project every scope in
 each live agent's chain plus the resolved patterns, disabled names, the fixed
-reason for each row, and the shared group metadata. Writes go through
+reason for each row, the shared group metadata, and a JSON-safe search index
+for the page's tool search. Writes go through
 `ctx.configEditor.edit()`. `alwaysVisible` and `disabledTools` are volatile, so
 a saved list is committed into the running fiber and `apply` re-reads both on
 each request without restarting the plugin. Session catalogs resolve the live

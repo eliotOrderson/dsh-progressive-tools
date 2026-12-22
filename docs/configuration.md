@@ -42,7 +42,7 @@ Per-session choices are not a configuration layer; they live in the session log.
 | `maxResultCharacters` | integer | `12000` | Search budget measured on the serialized `{match, family}` value. Schemas are not truncated; one oversized definition is still returned. |
 | `profile` | `default` \| `coding` \| `auto` | `default` | `coding` adds terminal-tool patterns; `auto` only when a matching tool exists at the first assembly. An explicit `alwaysVisible` list that differs from the default wins. |
 | `repeatDefinitions` | `compact` \| `full` | `compact` | Return a short notice when the same definition is still in history. The recorded definition id is salted per agent, so a plugin reload returns full definitions once. `reload: true` forces the schema; a compacted, pruned, or nested result re-sends it. |
-| `capabilitySummaryCharacters` | integer | `1500` | Budget for the frozen capability summary. It lists classes, not members. |
+| `capabilitySummaryCharacters` | integer | `4000` | Budget for the frozen capability summary. It lists classes, not members; a longer summary is cut at the budget. |
 | `resultBudget` | boolean | `false` | `stable-proxy` only: budget model-visible direct `tool_dispatch` text, shorten `run_code` model text, and register `tool_result_read`. Program values are not truncated. |
 | `resultBudgetCharacters` | integer | `8000` | Direct-dispatch model-text budget used when `resultBudget` is on. |
 | `familyDiscovery` | `family` \| `matched` | `family` | `matched` discovers only tools whose schema was returned. |
@@ -189,6 +189,10 @@ disabled subsection collapse independently, and the card and its subgroups start
 collapsed. The list unions the global registry with every scope in each live
 agent's chain. Above the sections, a compact distribution strip summarizes the
 enabled, deferred, and disabled counts.
+
+A search field above the strip filters and ranks every tool with the same
+engine the session page uses; while a query is active the sections lock open,
+and clearing the query restores the previous collapse state.
 
 Tools registered in an agent's own scope cannot be restricted away, so the page
 marks them **agent scope** and locks their control: the host cannot keep their

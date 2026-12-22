@@ -1,21 +1,21 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { agentEvents, assembleContextFor, emitAgentEvent } from '@deepseek-ai/dsh-agent'
+import { agentEvents, emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import { HarnessError, ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { createTestSession } from './support/session.js'
+import { mountCore } from './support/runtime.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ProgressiveTools from '../src/index.js'
-import { DEFAULT_ALWAYS_VISIBLE } from '../src/config/defaults.js'
+import { DEFAULT_ALWAYS_VISIBLE, DEFAULT_CAPABILITY_SUMMARY_CHARACTERS } from '../src/config/defaults.js'
 import type { Config as ProgressiveConfig } from '../src/index.js'
 import { executeOne } from './support/execute-one.js'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 
 const signal = new AbortController().signal
 
@@ -35,7 +35,7 @@ function replayNestedSession(session: Session, legacy: boolean): Session {
       ? { ...record, type: 'tool/code-dispatch', ignorable: true } as unknown as SessionEvent
       : event
   })
-  return Session.create(session.id, events)
+  return createTestSession(session.id, events)
 }
 function writeVolatile(ref: object, value: unknown): void {
   const key = Object.getOwnPropertySymbols(ref).find(symbol => symbol.description === 'cosmokit.volatile.write')
@@ -57,14 +57,12 @@ function tool(name: string) {
 }
 
 async function setup(
-  session = Session.create(SessionId('progressive-agent')),
+  session: Session = createTestSession(SessionId('progressive-agent')),
   overrides: ProgressiveConfig = {},
   capture?: (config: ProgressiveConfig) => void,
 ) {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
+  await mountCore(ctx)
   for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
     ctx.tools.register(tool(name))
   }
@@ -128,15 +126,13 @@ async function execute(ctx: Context, agent: Agent, name: string, argumentsValue:
 describe('progressive tools plugin', () => {
   it('keeps the default direct tools on the first stable surface', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeExecutor)
+    await mountCore(ctx)
     for (const name of ['read', 'write', 'edit', 'glob', 'grep', 'browser_open', 'skill']) {
       ctx.tools.register(tool(name))
     }
     await ctx.plugin(ProgressiveTools)
     const { agent } = await (async () => {
-      const session = Session.create(SessionId('fs-visible-agent'))
+      const session = createTestSession(SessionId('fs-visible-agent'))
       const agent = {} as Agent
       await ctx.plugin(Object.assign((inner: Context) => {
         Object.assign(agent, { id: session.id, session, ctx: createScope(inner, agent).ctx })
@@ -208,7 +204,7 @@ describe('progressive tools plugin', () => {
       'tool_dispatch',
       'tool_search',
     ])
-    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_open')
+    expect(ctx.tools.getAll().map(definition => definition.name)).toContain('browser_open')
     expect((await execute(ctx, agent, 'browser_open', {}, 'hidden')).isError).toBe(true)
 
     const search = await execute(ctx, agent, 'tool_search', { query: 'browser navigation' }, 'search')
@@ -231,7 +227,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('records dispatched tools as nested host events for plan preview and image cards', async () => {
-    const session = Session.create(SessionId('nested-dispatch-events'))
+    const session = createTestSession(SessionId('nested-dispatch-events'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     const { agent, ctx } = await setup(session)
@@ -328,7 +324,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('shapes only the durable nested dispatch copy through tools/ptc-dispatch-log', async () => {
-    const session = Session.create(SessionId('nested-dispatch-log-shape'))
+    const session = createTestSession(SessionId('nested-dispatch-log-shape'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     const { agent, ctx } = await setup(session)
@@ -360,7 +356,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('records a failed nested dispatch with the target error identity', async () => {
-    const session = Session.create(SessionId('nested-dispatch-error'))
+    const session = createTestSession(SessionId('nested-dispatch-error'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     const { agent, ctx } = await setup(session)
@@ -495,12 +491,14 @@ describe('progressive tools plugin', () => {
       patterns.push(match[1]!.trim())
     }
     expect(patterns).toEqual([...DEFAULT_ALWAYS_VISIBLE])
+    const summary = /^\s+capabilitySummaryCharacters:\s+(\d+)\s*$/mu.exec(patch)
+    expect(summary?.[1]).toBe(String(DEFAULT_CAPABILITY_SUMMARY_CHARACTERS))
   })
 
   it('exposes the dispatch envelope with tool required and arguments optional', async () => {
     const { ctx, agent } = await setup()
     await assemble(ctx, agent)
-    const schema = ctx.tools.schemas(agent).find(item => item.name === 'tool_dispatch')
+    const schema = ctx.tools.getAll(agent).find(item => item.name === 'tool_dispatch')
     expect(schema).toBeDefined()
     const parameters = schema?.parameters as { properties?: Record<string, unknown>; required?: string[] } | undefined
     expect(Object.keys(parameters?.properties ?? {})).toEqual(['tool', 'arguments'])
@@ -556,7 +554,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('restores cumulative discovery from a stable search result projection', async () => {
-    const session = Session.create(SessionId('stable-restored-meta'))
+    const session = createTestSession(SessionId('stable-restored-meta'))
     const callId = ToolCallId('stable-restore-search')
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
@@ -593,7 +591,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('unions incremental discovery records across replayed events', async () => {
-    const session = Session.create(SessionId('stable-restored-increments'))
+    const session = createTestSession(SessionId('stable-restored-increments'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     for (const [index, names] of [['browser_open'], ['db_query']].entries()) {
@@ -636,7 +634,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('restores the status listing grant from replayed events', async () => {
-    const session = Session.create(SessionId('stable-restored-status'))
+    const session = createTestSession(SessionId('stable-restored-status'))
     const callId = ToolCallId('stable-restore-status')
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
@@ -673,7 +671,7 @@ describe('progressive tools plugin', () => {
   })
 
   it.each([false, true])('restores discovery from a nested stable dispatch result (legacy: %s)', async (legacy) => {
-    const session = Session.create(SessionId('stable-restored-nested'))
+    const session = createTestSession(SessionId('stable-restored-nested'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     appendSessionEvent(session, 'tool/ptc-dispatch', {
@@ -704,7 +702,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('restores discovery from a nested compact result through presentation meta', async () => {
-    const session = Session.create(SessionId('stable-nested-compact'))
+    const session = createTestSession(SessionId('stable-nested-compact'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     appendSessionEvent(session, 'tool/ptc-dispatch', {
@@ -730,7 +728,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('restores a nested status grant through presentation meta', async () => {
-    const session = Session.create(SessionId('stable-nested-status'))
+    const session = createTestSession(SessionId('stable-nested-status'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     appendSessionEvent(session, 'tool/ptc-dispatch', {
@@ -830,8 +828,8 @@ describe('progressive tools plugin', () => {
     await plugin.dispose()
 
     expect((await assemble(ctx, agent)).tools.map(schema => schema.name)).toContain('db_query')
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).not.toContain('tool_search')
-    expect(ctx.tools.schemas(agent).map(schema => schema.name)).not.toContain('tool_dispatch')
+    expect(ctx.tools.getAll(agent).map(definition => definition.name)).not.toContain('tool_search')
+    expect(ctx.tools.getAll(agent).map(definition => definition.name)).not.toContain('tool_dispatch')
   })
 
   it('keeps dynamic mode compatible while fixing first-assembly and immediate activation timing', async () => {
@@ -845,7 +843,7 @@ describe('progressive tools plugin', () => {
   })
 
   it('restores active families from a durable top-level result projection', async () => {
-    const session = Session.create(SessionId('restored-direct'))
+    const session = createTestSession(SessionId('restored-direct'))
     const callId = ToolCallId('restore-search')
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
@@ -877,11 +875,11 @@ describe('progressive tools plugin', () => {
     const { agent, ctx } = await setup(session, { mode: 'dynamic' })
     await preStep(ctx, agent, 2, 1)
 
-    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_open')
+    expect(ctx.tools.getAll().map(definition => definition.name)).toContain('browser_open')
   })
 
   it.each([false, true])('restores active families from a nested dispatch result (legacy: %s)', async (legacy) => {
-    const session = Session.create(SessionId('restored-nested'))
+    const session = createTestSession(SessionId('restored-nested'))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     appendSessionEvent(session, 'tool/ptc-dispatch', {
@@ -907,7 +905,7 @@ describe('progressive tools plugin', () => {
     const { agent, ctx } = await setup(replayNestedSession(session, legacy), { mode: 'dynamic' })
     await preStep(ctx, agent, 2, 1)
 
-    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_click')
+    expect(ctx.tools.getAll().map(definition => definition.name)).toContain('browser_click')
   })
 
   it('activates configured families after a successful skill call', async () => {
@@ -923,7 +921,7 @@ describe('progressive tools plugin', () => {
     await execute(ctx, agent, 'skill', { name: 'browser-operations' }, 'skill')
     await preStep(ctx, agent, 1, 2)
 
-    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_open')
+    expect(ctx.tools.getAll().map(definition => definition.name)).toContain('browser_open')
   })
 
   it('refreshes active families after dynamic tool registration', async () => {
@@ -934,7 +932,7 @@ describe('progressive tools plugin', () => {
     ctx.tools.register(tool('browser_new'))
     await preStep(ctx, agent, 1, 3)
 
-    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('browser_new')
+    expect(ctx.tools.getAll().map(definition => definition.name)).toContain('browser_new')
   })
 
   it('contains invalid search calls and releases state on agent disposal', async () => {
@@ -952,7 +950,7 @@ describe('progressive tools plugin', () => {
     })).isError).toBe(true)
 
     agentEvents(ctx, agent).emit('agent/disposed', {})
-    expect(ctx.tools.definitions(undefined).map(schema => schema.name)).toContain('db_query')
+    expect(ctx.tools.getAll().map(definition => definition.name)).toContain('db_query')
   })
 
   it('hides a disabled tool from the request, search, status, dispatch, and direct calls', async () => {

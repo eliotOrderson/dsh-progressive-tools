@@ -33,7 +33,29 @@ All notable changes to this project are documented here. The format follows
   as a subsection. The card, its subgroups, and the disabled subsection collapse
   independently, and the card and its subgroups start collapsed.
 
+- The management page gains a tool search field above the state sections. It
+  filters and ranks every tool with the same ranking engine as the session
+  page (name, description, group aliases, and Chinese terms), locks the
+  sections open while a query is active, and restores the previous collapse
+  state when the query is cleared. The catalog snapshot now carries the same
+  JSON-safe search index the session snapshot ships.
+
 ### Changed
+
+- Upgraded the host baseline to DSH `0.3.0-rc.4`. Native-root tool discovery
+  and scopes now use `ctx.tools.getAll()` instead of the removed
+  `schemas()`/`definitions()`/`executable()` registry APIs; nested dispatch
+  follows the `parent.token` and `toolStep` contracts; the PTC SDK renderer loads from
+  `@deepseek-ai/dsh-tool-registry-ptc` (TypeScript only); session plugin records
+  use `@deepseek-ai/dsh-session-store`; peers and the Node engine requirement
+  match the new host.
+
+- Raised the default `capabilitySummaryCharacters` budget from `1500` to
+  `4000`, so larger compositions no longer truncate the injected capability
+  summary by default. Native-root compositions now pass the PTC runtime's
+  `programFormat` when they regenerate a `tools:sdk` section. A PTC root
+  registry is detected and left unchanged because DSH `0.3.0-rc.4` exposes no
+  public API for its bindings.
 
 - The management and session pages now share a compact visual system: larger
   page titles, right-aligned section and group counts, a three-state distribution

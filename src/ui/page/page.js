@@ -1,7 +1,11 @@
 import { Fragment, h, useEffect, useMemo, useRef, useState } from '../bootstrap.js'
 import { CLASSES } from '../styles/classes.js'
 import { ToolCatalog, ToolGroup, ToolOverview, ToolRow, ToolSection } from '../components/index.js'
+import { ClearIcon, SearchIcon } from '../components/icons.js'
+import { groupPending } from '../grouping.js'
 import { nextSurface } from '../../shared/surface.js'
+import { catalogFromIndex } from '../../shared/search-catalog.js'
+import { searchTools } from '../../catalog/search.js'
 import { deriveView } from './model.js'
 import { pollSave } from './save.js'
 import { messageOf } from '../utils.js'
@@ -15,10 +19,12 @@ export function ConfigurationPage(props) {
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
+  const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState({ enabled: true, pending: false, disabled: true })
   const [expandedGroups, setExpandedGroups] = useState({})
   const alive = useRef(true)
   const touched = useRef(false)
+  const searchInput = useRef(null)
 
   useEffect(() => {
     alive.current = true
@@ -28,6 +34,7 @@ export function ConfigurationPage(props) {
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setQuery('')
     loadCatalog()
       .then((next) => {
         if (cancelled) return
@@ -50,14 +57,50 @@ export function ConfigurationPage(props) {
   const effective = useMemo(() => patterns ?? [], [patterns])
   const effectiveDisabled = useMemo(() => new Set(disabled ?? []), [disabled])
   const derived = useMemo(() => deriveView(catalog, patterns, disabled), [catalog, patterns, disabled])
-  const { visible, active, disabledTools, pending, pendingGroups } = derived
+  const searchCatalog = useMemo(
+    () => catalog === null || catalog.search === undefined ? null : catalogFromIndex(catalog.search),
+    [catalog],
+  )
+  const searchState = useMemo(() => {
+    const text = query.trim()
+    if (searchCatalog === null || text === '') return null
+    const matches = searchTools(searchCatalog, text, Number.MAX_SAFE_INTEGER)
+    return {
+      names: new Set(matches.map(match => match.name)),
+      rank: new Map(matches.map((match, index) => [match.name, index])),
+    }
+  }, [searchCatalog, query])
+  const searching = searchCatalog !== null && query.trim() !== ''
+  const filtered = useMemo(() => {
+    if (searchState === null) return derived
+    const pick = tools => tools.filter(tool => searchState.names.has(tool.name))
+    const byRank = (left, right) =>
+      (searchState.rank.get(left.name) ?? Number.MAX_SAFE_INTEGER)
+      - (searchState.rank.get(right.name) ?? Number.MAX_SAFE_INTEGER)
+      || left.name.localeCompare(right.name)
+    const pendingList = pick(derived.pending).sort(byRank)
+    return {
+      ...derived,
+      active: pick(derived.active).sort(byRank),
+      disabledTools: pick(derived.disabledTools).sort(byRank),
+      pending: pendingList,
+      pendingGroups: groupPending(pendingList, catalog.groups ?? []),
+    }
+  }, [derived, searchState, catalog])
+  const { visible, active, disabledTools, pending, pendingGroups } = filtered
 
   function toggleSection(section) {
+    if (searching) return
     setExpanded(current => ({ ...current, [section]: !current[section] }))
   }
 
   function toggleGroup(group) {
+    if (searching) return
     setExpandedGroups(current => ({ ...current, [group]: !current[group] }))
+  }
+
+  function sectionExpanded(section) {
+    return searching || expanded[section]
   }
 
   function groupDomId(group) {
@@ -67,15 +110,17 @@ export function ConfigurationPage(props) {
   }
 
   function groupProps(key, id, title, group) {
+    const open = searching || expandedGroups[key] === true
     return {
       id,
       title,
       count: group.tools.length,
-      expanded: expandedGroups[key] === true,
-      toggleLabel: expandedGroups[key] === true
+      expanded: open,
+      toggleLabel: open
         ? t('collapseSection', { section: title })
         : t('expandSection', { section: title }),
       onToggle: () => toggleGroup(key),
+      locked: searching,
       rows: renderRows(group.tools),
     }
   }
@@ -171,11 +216,12 @@ export function ConfigurationPage(props) {
     label: disabledLabel,
     count: disabledTools.length,
     tone: 'disabled',
-    expanded: expanded.disabled,
-    toggleLabel: expanded.disabled ? t('collapseSection', { section: disabledTitle }) : t('expandSection', { section: disabledTitle }),
+    expanded: sectionExpanded('disabled'),
+    toggleLabel: sectionExpanded('disabled') ? t('collapseSection', { section: disabledTitle }) : t('expandSection', { section: disabledTitle }),
     onToggle: () => toggleSection('disabled'),
     body: disabledBody,
     headingLevel: 5,
+    locked: searching,
   })
   const catalogUnit = pending.length === 1 ? t('catalogUnitOne') : t('catalogUnit')
   const catalogSegments = [...pendingGroups.builtin, ...pendingGroups.plugins].map(group => group.tools.length)
@@ -208,6 +254,30 @@ export function ConfigurationPage(props) {
         },
       }, t('retry'))),
     catalog === null ? null : h(Fragment, null,
+      searchCatalog === null ? null : h('div', { className: CLASSES.sessionBar },
+        h('div', { className: CLASSES.searchField },
+          h(SearchIcon, { className: CLASSES.searchIcon }),
+          h('input', {
+            className: CLASSES.search,
+            type: 'search',
+            value: query,
+            'aria-label': t('searchLabel'),
+            placeholder: t('searchPlaceholder'),
+            autoComplete: 'off',
+            spellCheck: false,
+            disabled: loading,
+            ref: searchInput,
+            onChange: event => setQuery(event.target.value),
+          }),
+          query === '' ? null : h('button', {
+            type: 'button',
+            className: CLASSES.searchClear,
+            'aria-label': t('searchClear'),
+            onClick: () => {
+              setQuery('')
+              searchInput.current?.focus()
+            },
+          }, h(ClearIcon)))),
       h(ToolOverview, {
         counts: {
           enabled: active.length,
@@ -216,26 +286,31 @@ export function ConfigurationPage(props) {
         },
         t,
       }),
-      h(ToolSection, {
-        id: 'dpt-enabled-tools',
-        label: enabledLabel,
-        count: active.length,
-        tone: 'enabled',
-        expanded: expanded.enabled,
-        toggleLabel: expanded.enabled ? t('collapseSection', { section: enabledTitle }) : t('expandSection', { section: enabledTitle }),
-        onToggle: () => toggleSection('enabled'),
-        body: enabledBody,
-      }),
-      h(ToolCatalog, {
-        id: 'dpt-pending-tools',
-        label: t('pendingCatalog'),
-        description: t('pendingCatalogDescription'),
-        count: pending.length,
-        unitLabel: catalogUnit,
-        segments: catalogSegments,
-        expanded: expanded.pending,
-        toggleLabel: expanded.pending ? t('collapseSection', { section: pendingTitle }) : t('expandSection', { section: pendingTitle }),
-        onToggle: () => toggleSection('pending'),
-        body: h(Fragment, null, pendingBody, disabledSection),
-      })))
-}
+      searching && active.length + pending.length + disabledTools.length === 0
+        ? h('p', { className: CLASSES.searchEmpty }, t('noMatches'))
+        : h(Fragment, null,
+          h(ToolSection, {
+            id: 'dpt-enabled-tools',
+            label: enabledLabel,
+            count: active.length,
+            tone: 'enabled',
+            expanded: sectionExpanded('enabled'),
+            toggleLabel: sectionExpanded('enabled') ? t('collapseSection', { section: enabledTitle }) : t('expandSection', { section: enabledTitle }),
+            onToggle: () => toggleSection('enabled'),
+            body: enabledBody,
+            locked: searching,
+          }),
+          h(ToolCatalog, {
+            id: 'dpt-pending-tools',
+            label: t('pendingCatalog'),
+            description: t('pendingCatalogDescription'),
+            count: pending.length,
+            unitLabel: catalogUnit,
+            segments: catalogSegments,
+            expanded: sectionExpanded('pending'),
+            toggleLabel: sectionExpanded('pending') ? t('collapseSection', { section: pendingTitle }) : t('expandSection', { section: pendingTitle }),
+            onToggle: () => toggleSection('pending'),
+            body: h(Fragment, null, pendingBody, disabledSection),
+            locked: searching,
+          }))))
+  }

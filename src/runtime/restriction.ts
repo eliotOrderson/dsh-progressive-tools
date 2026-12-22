@@ -33,7 +33,7 @@ export function ownScopedNames(runtime: Runtime, agent: Agent): Set<string> {
   if (scoped === undefined) return new Set()
   const hideInherited = mutateRestriction(runtime, () => scoped.tools.restrict({ allow: [] }))
   try {
-    return new Set(scoped.tools.schemas(agent).map(schema => schema.name))
+    return new Set(scoped.tools.getAll(agent).map(definition => definition.name))
   } finally {
     mutateRestriction(runtime, hideInherited)
   }
@@ -45,6 +45,29 @@ export function disposeRestriction(runtime: Runtime, state: AgentState): void {
   if (dispose !== undefined) mutateRestriction(runtime, dispose)
 }
 
+/**
+ * A PTC root exposes only `run_code` through `ctx.tools`; its bindings are not
+ * reachable through any public enumeration API in the host. Leave the surface
+ * alone rather than replacing the generated SDK with an empty one.
+ */
+function preparePtcRoot(runtime: Runtime, state: AgentState): boolean {
+  const entries = state.agent.ctx.tools.getAll(state.agent)
+  const ptc = entries.length === 1 && entries[0]?.name === 'run_code'
+  if (ptc) {
+    if (!state.ptcRoot) {
+      runtime.ctx.logger.warn('progressive-tools: PTC root registries are not supported; leaving the tool surface unchanged')
+    }
+    state.ptcRoot = true
+    disposeRestriction(runtime, state)
+    return true
+  }
+  if (state.ptcRoot) {
+    state.ptcRoot = false
+    state.catalogDirty = true
+  }
+  return false
+}
+
 function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
   const config = runtime.config
   // The stable restriction hides deferred tools from the agent's own view, so
@@ -52,7 +75,7 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
   // Lift it first; prepareStableState reinstalls it after the rebuild.
   disposeRestriction(runtime, state)
   const ownNames = ownScopedNames(runtime, state.agent)
-  const schemas = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
+  const schemas = cloneSchemas(state.agent.ctx.tools.getAll(state.agent))
   if (state.stableCandidates === undefined) {
     const surface = stableSurfaceNames(schemas, config)
     // Freeze the global direct candidates before any session choices. A later
@@ -106,7 +129,7 @@ function rebuildDynamicCatalog(runtime: Runtime, state: AgentState): void {
   const previous = snapshotState(state.progressive)
   disposeRestriction(runtime, state)
   const ownNames = ownScopedNames(runtime, state.agent)
-  const unrestricted = cloneSchemas(state.agent.ctx.tools.schemas(state.agent))
+  const unrestricted = cloneSchemas(state.agent.ctx.tools.getAll(state.agent))
   const restrictable = unrestricted.filter(schema => !ownNames.has(schema.name))
   const fixed = fixedSurfaceNames(config)
   const globalDisabled = new Set(config.disabledTools)
@@ -159,7 +182,7 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
   const desired = state.stableNames
   if (desired === undefined) return
   const ownNames = ownScopedNames(runtime, state.agent)
-  const unrestricted = state.agent.ctx.tools.schemas(state.agent).map(schema => schema.name)
+  const unrestricted = state.agent.ctx.tools.getAll(state.agent).map(definition => definition.name)
   const allow = unrestricted
     .filter(name => name !== 'run_code' && !ownNames.has(name) && desired.has(name))
     .sort()
@@ -170,6 +193,7 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
 export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   runtime.refreshSurface()
   const state = ensureState(runtime, agent)
+  if (preparePtcRoot(runtime, state)) return state
   const currentOverrides = runtime.readSessionOverrides(agent).tools
   const patternsChanged = !samePatterns(state.patterns, runtime.config.alwaysVisible)
   const disabledChanged = !samePatterns(state.disabled, runtime.config.disabledTools)
@@ -202,6 +226,7 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
 export function prepareDynamicState(runtime: Runtime, agent: Agent, turn: number): AgentState {
   runtime.refreshSurface()
   const state = ensureState(runtime, agent)
+  if (preparePtcRoot(runtime, state)) return state
   const currentOverrides = runtime.readSessionOverrides(agent).tools
   const overridesChanged = !sameOverrides(state.overrides, currentOverrides)
   if (!samePatterns(state.patterns, runtime.config.alwaysVisible)

@@ -344,8 +344,8 @@ export function SessionToolSelectionPage(props) {
             className: CLASSES.search,
             type: 'search',
             value: query,
-            'aria-label': t('sessionSearchLabel'),
-            placeholder: t('sessionSearchPlaceholder'),
+            'aria-label': t('searchLabel'),
+            placeholder: t('searchPlaceholder'),
             autoComplete: 'off',
             spellCheck: false,
             disabled: loading,
@@ -355,7 +355,7 @@ export function SessionToolSelectionPage(props) {
           query === '' ? null : h('button', {
             type: 'button',
             className: CLASSES.searchClear,
-            'aria-label': t('sessionSearchClear'),
+            'aria-label': t('searchClear'),
             onClick: () => {
               setQuery('')
               searchInput.current?.focus()
@@ -390,7 +390,7 @@ export function SessionToolSelectionPage(props) {
 
   const content = snapshotReady
     ? (searching && visible.length === 0
-      ? h('p', { className: CLASSES.searchEmpty }, t('sessionNoMatches'))
+      ? h('p', { className: CLASSES.searchEmpty }, t('noMatches'))
       : h(Fragment, null,
         h(ToolSection, {
           id: 'dpt-session-enabled-tools',

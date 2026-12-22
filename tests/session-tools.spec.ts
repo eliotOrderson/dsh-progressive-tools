@@ -5,11 +5,11 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
-import SessionStore, { appendPluginRecord, Session, SessionId } from '@deepseek-ai/dsh-session'
-import SessionProjection from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, Session as StoredSession } from '@deepseek-ai/dsh-session-store'
+import { createTestSession } from './support/session.js'
+import { mountCore } from './support/runtime.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ProgressiveTools from '../src/index.js'
 import { buildCatalog } from '../src/catalog/build.js'
 import { searchTools } from '../src/catalog/search.js'
@@ -136,7 +136,7 @@ describe('browser search index', () => {
 
 describe('session choice records', () => {
   it('folds complete records with the last valid choice winning', () => {
-    const session = Session.create(SessionId('choice-records'))
+    const session = createTestSession(SessionId('choice-records'))
     const store = new SessionOverrideStore(new Context())
     expect(store.stateOf(session).tools).toEqual([])
     store.append(session, [{ name: 'web', state: 'enabled' }, { name: 'read', state: 'pending' }])
@@ -148,7 +148,7 @@ describe('session choice records', () => {
   })
 
   it('ignores unknown versions and malformed records without losing prior choices', () => {
-    const session = Session.create(SessionId('bad-choice-records'))
+    const session = createTestSession(SessionId('bad-choice-records'))
     appendSessionToolChoices(session, [{ name: 'read', state: 'enabled' }])
     appendPluginRecord(session, SESSION_OVERRIDES_RECORD, {
       version: 2,
@@ -170,9 +170,12 @@ describe('session choice records', () => {
 
   it('ships a client-visible projection that updates with records', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     const handle = await ctx.sessionProjections.register(sessionOverridesProjection())
-    const session = Session.create(SessionId('projected-choices'))
+    const session = StoredSession.fromData(
+      await ctx.sessionData.create(SessionId('projected-choices')),
+      { mode: 'create' },
+    )
     expect(handle.stateOf(session)).toEqual({ revision: null, tools: [] })
     appendSessionToolChoices(session, [{ name: 'web', state: 'disabled' }])
     expect(handle.stateOf(session).tools).toEqual([{ name: 'web', state: 'disabled' }])
@@ -208,13 +211,12 @@ async function scopedAgent(ctx: Context, session: Session, ownName = 'own_tool')
 
 async function setupRemote() {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
+  await mountCore(ctx)
   for (const name of ['read', 'bash', 'web', 'browser_open', 'browser_click']) {
     ctx.tools.register(fixtureTool(name))
   }
-  const sessionA = Session.create(SessionId('remote-a'))
-  const sessionB = Session.create(SessionId('remote-b'))
+  const sessionA = createTestSession(SessionId('remote-a'))
+  const sessionB = createTestSession(SessionId('remote-b'))
   const agentA = await scopedAgent(ctx, sessionA)
   const agentB = await scopedAgent(ctx, sessionB)
   const agents = new Map<string, Agent>([[agentA.id, agentA], [agentB.id, agentB]])
@@ -337,9 +339,7 @@ function writeVolatile(ref: object, value: unknown): void {
 
 async function setupRuntime(overrides: Record<string, unknown> = {}) {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
+  await mountCore(ctx)
   for (const name of ['read', 'write', 'bash', 'web', 'browser_open', 'browser_click', 'db_query']) {
     ctx.tools.register(fixtureTool(name))
   }
@@ -364,7 +364,7 @@ async function setupRuntime(overrides: Record<string, unknown> = {}) {
   }
   const plugin = await ctx.plugin(pluginObject, input)
   const makeAgent = async (id: string) => {
-    const session = Session.create(SessionId(id))
+    const session = createTestSession(SessionId(id))
     const agent = {} as Agent
     let scope: Scope | undefined
     await ctx.plugin(Object.assign((inner: Context) => {
@@ -524,7 +524,7 @@ describe('session tool policy across configurations', () => {
   it('carries choices through copied fork events', async () => {
     const { remote, agentA } = await setupRuntime()
     await remote.setSessionTool(agentA.id, 'bash', 'enabled')
-    const forked = Session.create(SessionId('forked-runtime'), agentA.session.snapshotEvents())
+    const forked = createTestSession(SessionId('forked-runtime'), agentA.session.snapshotEvents())
     expect(foldSessionOverrides(forked).tools).toEqual([{ name: 'bash', state: 'enabled' }])
     const fresh = new SessionOverrideStore(new Context())
     expect(fresh.stateOf(forked).tools).toEqual([{ name: 'bash', state: 'enabled' }])
@@ -534,12 +534,12 @@ describe('session tool policy across configurations', () => {
 describe('plugin projection registration', () => {
   it('publishes session choices through the session projection registry', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjection)
+    await mountCore(ctx)
     const plugin = await ctx.plugin(ProgressiveTools, {})
-    const session = ctx.sessions.create(SessionId('projection-plugin'))
+    const data = await ctx.sessionData.create(SessionId('projection-plugin'))
+    const session = ctx.sessions.prepare(data, { mode: 'create' })
+    ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
     let registered = false
     await waitFor(() => {
       registered = ctx.sessionProjections.snapshot(session).values.progressiveToolOverrides !== undefined

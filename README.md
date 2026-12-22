@@ -6,8 +6,8 @@
     <a href="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml"><img src="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="./package.json"><img src="https://img.shields.io/github/package-json/v/eliotOrderson/dsh-progressive-tools" alt="version"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="license"></a>
-    <img src="https://img.shields.io/badge/host-0.2.2--rc.5-blue.svg" alt="host 0.2.2-rc.5">
-    <img src="https://img.shields.io/badge/node-%5E22.19.0%20%7C%7C%20%3E%3D24.0.0-brightgreen.svg" alt="Node 22.19 or 24">
+    <img src="https://img.shields.io/badge/host-0.3.0--rc.4-blue.svg" alt="host 0.3.0-rc.4">
+    <img src="https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-brightgreen.svg" alt="Node 24.22.3 or 26.13.1">
   </p>
   <p>
     <a href="#quick-start">Quick start</a> ·
@@ -63,9 +63,11 @@ dsh web
 
 `@mr.robot/dsh-progressive-tools` is not on npm yet. The old
 `@everclear077/dsh-progressive-tools` package ends at `0.6.0` and targets host
-`0.1.7-rc.2`. Requirements: Node.js `^22.19.0` or `>=24.0.0`, and host
-`0.2.2-rc.5` with its exact core peer versions. The unscoped npm name
-`dsh-progressive-tools` belongs to another account.
+`0.1.7-rc.2`. Requirements: Node.js `^24.22.3` or `>=26.13.1`, and host
+`0.3.0-rc.4` with its exact core peer versions and a native tool root registry;
+a PTC root registry is not supported because its bindings are not exposed
+through `ctx.tools`. The unscoped npm name `dsh-progressive-tools` belongs to
+another account.
 
 Then open **Plugins** and this plugin's entry to set each tool's state. The
 composed layer must contain one `dsh-progressive-tools` row; the dump command
@@ -193,6 +195,11 @@ profile's configuration editor:
 - **Deferred**: the tool moves to the deferred catalog, where `tool_search`
   finds it and `tool_dispatch` calls it.
 - **Disabled**: the tool leaves every model-facing path.
+
+A search field above the sections filters and ranks every tool with the same
+engine as the session page: name, description, group aliases, and Chinese
+terms. Sections lock open while a query is active and restore their previous
+collapse state when it is cleared.
 
 Deferred tools are grouped by function for DSH's own tools and by plugin for
 tools that plugins inject. The deferred catalog card contains those groups and

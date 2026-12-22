@@ -15,7 +15,7 @@ jobs:
   check:
     strategy:
       matrix:
-        node: [22.19.0, 24]
+        node: [24.22.3, 26.13.1]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

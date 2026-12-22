@@ -6,8 +6,8 @@
     <a href="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml"><img src="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="./package.json"><img src="https://img.shields.io/github/package-json/v/eliotOrderson/dsh-progressive-tools" alt="版本"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="许可证"></a>
-    <img src="https://img.shields.io/badge/host-0.2.2--rc.5-blue.svg" alt="宿主 0.2.2-rc.5">
-    <img src="https://img.shields.io/badge/node-%5E22.19.0%20%7C%7C%20%3E%3D24.0.0-brightgreen.svg" alt="Node 22.19 或 24">
+    <img src="https://img.shields.io/badge/host-0.3.0--rc.4-blue.svg" alt="宿主 0.3.0-rc.4">
+    <img src="https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-brightgreen.svg" alt="Node 24.22.3 或 26.13.1">
   </p>
   <p>
     <a href="#快速开始">快速开始</a> ·
@@ -55,8 +55,10 @@ dsh web
 
 `@mr.robot/dsh-progressive-tools` 尚未发布到 npm。旧的
 `@everclear077/dsh-progressive-tools` 停在 `0.6.0`，适配宿主 `0.1.7-rc.2`。
-要求 Node.js `^22.19.0` 或 `>=24.0.0`，宿主 `0.2.2-rc.5` 及其精确的 core
-peer 版本。无作用域的 npm 名 `dsh-progressive-tools` 属于其他账号。
+要求 Node.js `^24.22.3` 或 `>=26.13.1`，宿主 `0.3.0-rc.4` 及其精确的 core
+peer 版本，并使用 native root 工具注册表；PTC root 注册表不受支持，因为它
+的 bindings 没有通过 `ctx.tools` 暴露。无作用域的 npm 名
+`dsh-progressive-tools` 属于其他账号。
 
 启动后打开 **插件** 页，进入本插件自己的条目即可设置每个工具的状态。组合结果里应只有一行
 `dsh-progressive-tools`，上面的 dump 命令可以确认。
@@ -143,6 +145,8 @@ profile 行会整体替换 bundle 行的 `config` 对象，所以手写的行应
 - **已启用**：工具定义每轮请求都直接出现在工具面上，可直接调用。
 - **按需**：进入按需目录；模型用 `tool_search` 发现，经 `tool_dispatch` 调用。
 - **已禁用**：从所有模型可达路径移除。
+
+分区上方有搜索框，用与会话页相同的引擎按名称、描述、分组别名和中文词过滤并排序全部工具；查询期间分区锁定展开，清空查询后恢复原有折叠状态。
 
 按需的内置工具按功能分组，插件注入的工具按插件分组；按需目录卡片同时收纳按需分组和已禁用子分区，目录卡和其中的子分组默认收起，可以独立展开。`tool_search` 和插件传输工具属于固定项；在 live agent 自身作用域注册的工具保持锁定，页面会标出这两类。禁用会把这个名字从直连面、按需目录、Code Mode 绑定、提示词引导和能力摘要中移除；它是模型可达性设置，不是卸载，也不是授权边界。保存、autoload、通配符与忽略条目的完整规则见[配置参考](./docs/configuration.md#tool-states-and-plugin-page)。
 

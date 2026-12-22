@@ -1,5 +1,17 @@
 # Upgrade guide
 
+## Upgrade to the next release (unreleased)
+
+This release targets host `0.3.0-rc.4` and requires Node.js `^24.22.3` or
+`>=26.13.1`. It uses a native root registry. A PTC root registry is not
+supported: DSH `0.3.0-rc.4` exposes only `run_code` through `ctx.tools` and no
+public API for a PTC root's bindings, so the plugin detects that root and
+leaves the tool surface and SDK unchanged.
+
+`capabilitySummaryCharacters` now defaults to `4000`. A hand-written profile
+row replaces the bundle row's whole `config` object; add the field to that row
+if you want a different budget.
+
 ## Upgrade to 0.10.0
 
 Reinstall from the new release asset, or `link:` the 0.10.0 checkout. No profile

@@ -16,7 +16,7 @@ import { buildCatalog } from '../catalog/build.js'
 import { autoloadsSurface, baseSurfaceNames, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
 import { SessionOverrideStore } from '../session/records.js'
 import { classifyTools, type ToolGroupInfo } from '../shared/classify.js'
-import { indexFromCatalog } from '../shared/search-catalog.js'
+import { indexFromCatalog, type SearchCatalogIndex } from '../shared/search-catalog.js'
 import { isSessionToolState, sameOverrides, withSessionTool, type SessionToolOverride, type SessionToolState } from '../shared/session.js'
 import { resolveSessionSurface } from '../shared/session-surface.js'
 
@@ -65,7 +65,7 @@ export interface SessionCatalogSnapshot {
   readonly autoload: boolean
   readonly overrides: readonly SessionToolOverride[]
   readonly revision: number | null
-  readonly search: import('../shared/search-catalog.js').SearchCatalogIndex
+  readonly search: SearchCatalogIndex
 }
 
 export interface SessionCatalogRequest {
@@ -95,6 +95,8 @@ export interface CatalogSnapshot {
   readonly disabled: readonly string[]
   /** Autoload, not `alwaysVisible`, supplies the remaining tools right now. */
   readonly autoload: boolean
+  /** JSON-safe search index; the page ranks with the same engine as the session page. */
+  readonly search: SearchCatalogIndex
 }
 
 interface ConfigEditorLike {
@@ -122,7 +124,7 @@ function toolNameOf(value: unknown): string {
  * @param schemas - every schema the composition exposes in any live scope.
  * @param config - the resolved composition config.
  * @returns sorted tool entries, their shared group metadata, the effective
- *   patterns, and the autoload flag.
+ *   patterns, the autoload flag, and the search index.
  */
 export function catalogSnapshot(
   schemas: readonly CatalogSchema[],
@@ -149,12 +151,22 @@ export function catalogSnapshot(
       group: classified.groupOf.get(schema.name) ?? 'plugin:other',
     }))
     .sort((left, right) => left.name.localeCompare(right.name))
+  const searchCatalog = buildCatalog(
+    visible.map(schema => ({
+      name: schema.name,
+      description: schema.description,
+      parameters: schema.parameters ?? {},
+    })),
+    config.groups,
+    config.charactersPerToken,
+  )
   return {
     tools,
     groups: classified.groups,
     patterns: [...config.alwaysVisible],
     disabled: [...disabled].sort(),
     autoload: autoloadsSurface(schemas, config),
+    search: indexFromCatalog(searchCatalog),
   }
 }
 
@@ -191,12 +203,12 @@ export class ProgressiveToolsCatalog {
    */
   private schemas(): CatalogSchema[] {
     const byName = new Map<string, CatalogSchema>()
-    for (const schema of this.ctx.tools.schemas()) byName.set(schema.name, schema)
+    for (const schema of this.ctx.tools.getAll()) byName.set(schema.name, schema)
     const agents = this.ctx.get('agents') as { list?: () => Agent[] } | undefined
     const list = agents !== undefined && typeof agents.list === 'function' ? agents.list() : []
     for (const agent of list) {
       for (const scope of scopeChainOf(agent)) {
-        for (const schema of this.ctx.tools.schemas(scope)) byName.set(schema.name, schema)
+        for (const schema of this.ctx.tools.getAll(scope)) byName.set(schema.name, schema)
       }
     }
     return [...byName.values()]
@@ -222,9 +234,9 @@ export class ProgressiveToolsCatalog {
   /** Every tool a selected agent can reach, including preset/ancestor scopes. */
   private schemasForAgent(agent: Agent): CatalogSchema[] {
     const byName = new Map<string, CatalogSchema>()
-    for (const schema of this.ctx.tools.schemas()) byName.set(schema.name, schema)
+    for (const schema of this.ctx.tools.getAll()) byName.set(schema.name, schema)
     for (const scope of scopeChainOf(agent)) {
-      for (const schema of this.ctx.tools.schemas(scope)) byName.set(schema.name, schema)
+      for (const schema of this.ctx.tools.getAll(scope)) byName.set(schema.name, schema)
     }
     return [...byName.values()]
   }

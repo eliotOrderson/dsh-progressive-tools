@@ -31,7 +31,7 @@ and still route deferred calls through ordinary execution policy.
 | R5 | Disabled names leave every model-facing path; fixed and agent-scope names stay locked. | `plugin.spec.ts`, `session-tools.spec.ts` |
 | R6 | Invalid configuration fails loudly; adopted writes take effect without a plugin restart and may reset the prefix once. | `pnpm run check`, `remote.spec.ts` |
 | R7 | Cleanup removes listeners, guards, and restrictions; session records remain inert after unload. | `plugin.spec.ts`, `session-tools.spec.ts` |
-| R8 | Code Mode and PTC transports preserve schema, policy, result, and durable nested-call records. | `plugin.spec.ts`, `remaining.spec.ts` |
+| R8 | Native-root compositions with PTC program tools preserve schema, policy, result, and durable nested-call records. A PTC root registry is not supported because DSH `0.3.0-rc.4` exposes no public API for its bindings. | `plugin.spec.ts`, `remaining.spec.ts` |
 
 ## Invariants
 
