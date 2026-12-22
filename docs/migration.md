@@ -1,6 +1,15 @@
 # Upgrade guide
 
-## Upgrade to the next release (unreleased)
+## Upgrade to 0.12.0
+
+Reinstall from the new release asset, or `link:` the 0.12.0 checkout. No profile
+or session migration is required: the package name, composition entry id,
+public exports, and wire protocol strings are unchanged. The capability summary
+now lists deferred member tool names and the discovery prompt is shorter, so an
+existing session may observe one stable-prompt prefix change when the plugin
+reloads. Search, status, dispatch, and stored discovery records keep working.
+
+## Upgrade to 0.11.0
 
 This release targets host `0.3.0-rc.4` and requires Node.js `^24.22.3` or
 `>=26.13.1`. It uses a native root registry. A PTC root registry is not

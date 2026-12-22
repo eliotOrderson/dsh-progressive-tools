@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-22
+
 ### Changed
 
 - The frozen capability summary now lists each deferred family with its member
