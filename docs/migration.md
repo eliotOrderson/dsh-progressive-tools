@@ -1,5 +1,14 @@
 # Upgrade guide
 
+## Upgrade to 0.12.1
+
+Reinstall from the new release asset, or `link:` the 0.12.1 checkout, and
+restart the host so the plugin reloads. No profile or session migration is
+required. The fix lets an exact `alwaysVisible` tool offered by an inherited
+inclusion stay available when its provider becomes ready after the first stable
+freeze, so `web_search` no longer disappears after a restart on a ready route.
+Tools registered after the freeze still enter the deferred catalog only.
+
 ## Upgrade to 0.12.0
 
 Reinstall from the new release asset, or `link:` the 0.12.0 checkout. No profile

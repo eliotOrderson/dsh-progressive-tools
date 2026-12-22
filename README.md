@@ -50,7 +50,7 @@ dsh web
 ```
 
 To pin a version, use that release's asset instead, for example
-`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.12.0/mr.robot-dsh-progressive-tools-0.12.0.tgz`.
+`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.12.1/mr.robot-dsh-progressive-tools-0.12.1.tgz`.
 
 **From a source checkout (development).**
 

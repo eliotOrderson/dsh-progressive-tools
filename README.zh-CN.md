@@ -42,7 +42,7 @@ dsh web
 ```
 
 需要固定版本时，改用对应 tag 的 asset，例如
-`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.12.0/mr.robot-dsh-progressive-tools-0.12.0.tgz`。
+`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.12.1/mr.robot-dsh-progressive-tools-0.12.1.tgz`。
 
 **从源码 checkout 安装（开发）。**
 

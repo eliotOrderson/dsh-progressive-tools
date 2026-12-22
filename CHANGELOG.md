@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-23
+
 ### Fixed
 
 - A provider-gated tool such as `web_search` is allowed in advance when its
