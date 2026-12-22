@@ -91,23 +91,47 @@ export function deferredToolForSection(sectionName: string, deferredNames: Reado
   return undefined
 }
 
+const CAPABILITY_HEADER = 'Deferred capability classes (member tools listed; search to load a definition):'
+const CAPABILITY_ID_HEADER = 'Deferred capability classes (member tools omitted to fit the budget; search to load definitions):'
+
 /**
- * The frozen list of deferred families. Members are deliberately absent: the
- * model must search to load a definition.
+ * The frozen list of deferred families with their member tool names. Names are
+ * the cheap routing signal; full definitions stay on demand via search. A
+ * single-member family whose id already names its only tool is listed bare,
+ * since repeating it adds nothing. When the budget is tight, whole class lines
+ * degrade to ids and then drop with a count; a name is never cut in half.
  */
 export function capabilitySummary(catalog: ToolCatalog, maxCharacters: number): string {
-  const lines = [...catalog.groups.values()]
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .map(group => `${group.id}: ${group.description}`)
-  const text = lines.length === 0
-    ? 'Deferred capability classes: none registered.'
-    : `Deferred capability classes (members are not listed; search to load a definition):\n${lines.join('\n')}`
-  if (text.length <= maxCharacters) return text
-  return `${text.slice(0, Math.max(0, maxCharacters - 1))}…`
+  const groups = [...catalog.groups.values()].sort((left, right) => left.id.localeCompare(right.id))
+  if (groups.length === 0) {
+    const empty = 'Deferred capability classes: none registered.'
+    return empty.length <= maxCharacters ? empty : '…'
+  }
+  const fullLines = groups.map(group => {
+    const names = group.tools.map(tool => tool.name).sort((left, right) => left.localeCompare(right))
+    const leaf = group.id.slice(group.id.lastIndexOf(':') + 1)
+    const members = names.length === 1 && (names[0] === group.id || names[0] === leaf)
+      ? ''
+      : `: ${names.join(', ')}`
+    return `${group.id}${members}`
+  })
+  const full = [CAPABILITY_HEADER, ...fullLines].join('\n')
+  if (full.length <= maxCharacters) return full
+
+  const idLines = groups.map(group => group.id)
+  const ids = [CAPABILITY_ID_HEADER, ...idLines].join('\n')
+  if (ids.length <= maxCharacters) return ids
+  for (let kept = idLines.length - 1; kept >= 0; kept--) {
+    const omitted = idLines.length - kept
+    const marker = `… ${omitted} more ${omitted === 1 ? 'class' : 'classes'} omitted`
+    const candidate = [CAPABILITY_ID_HEADER, ...idLines.slice(0, kept), marker].join('\n')
+    if (candidate.length <= maxCharacters) return candidate
+  }
+  return '…'
 }
 
 /** The discovery paragraph registered on the stable surface. */
 export function discoverySectionText(config: ResolvedConfig): string {
   const skillFamilies = config.skillBindings.map(binding => `${binding.skill}: ${binding.groups.join(', ')}`).join('; ')
-  return `Only the common tools are listed initially. Inspect the deferred catalog before answering or acting when a request is unclear, uses an unfamiliar term, or refers to a system, service, device, host, account, repository, database, app, or other resource that no visible tool covers: call ${config.toolName} with the request's own nouns, then call ${config.dispatchToolName} with the exact name in its "tool" field and schema-valid arguments. If you are unsure whether a capability exists, search for it before answering. Search before guessing, before answering that you lack the capability, and before asking the user to install or enable a tool. ${config.familyDiscovery === 'family' ? 'One search also exposes the whole family: dispatch a listed sibling directly; when its schema is not in the result, search its exact name first. ' : ''}Tool names mentioned elsewhere in this prompt, in a Skill, or in an error message must be discovered the same way before dispatch; do not search a name you invented just to confirm it exists. Search before declaring a needed capability class unavailable; if the first query matches nothing, retry once with a short English equivalent. Use action "status" to browse the complete deferred catalog. A program result from ${config.dispatchToolName} is { protocol, tool, value }; value is the target canonical value. Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`
+  return `Only the common tools are listed initially. Inspect the deferred catalog before answering or acting when a request is unclear or names a resource no visible tool covers: use ${config.toolName} with the request's own nouns, then ${config.dispatchToolName}. Search before guessing, before answering that you lack the capability, and before asking the user to install or enable a tool. Search before declaring a needed capability class unavailable. ${config.familyDiscovery === 'family' ? 'One search also exposes the whole family: dispatch a listed sibling directly; if its schema is absent, search its exact name first. ' : ''}Names mentioned in this prompt, a Skill, or an error message must still be discovered before dispatch; do not search a name you invented just to confirm it exists. Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`
 }

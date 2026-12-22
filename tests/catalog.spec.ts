@@ -7,6 +7,7 @@ import {
   searchTools,
 } from '../src/catalog/index.js'
 import { DEFAULT_GROUPS } from '../src/config/defaults.js'
+import { capabilitySummary } from '../src/runtime/prompt.js'
 import type { ToolSchemaView } from '../src/types/index.js'
 
 function schema(name: string, description: string): ToolSchemaView {
@@ -628,5 +629,99 @@ describe('tool catalog', () => {
     expect(searchTools(mixed, 'US', 4).map(match => match.name)).toEqual(['us_map'])
     expect(searchTools(mixed, 'us', 4)).toEqual([])
     expect(searchTools(support, 'US', 2)).toEqual([])
+  })
+
+  it('lists member tool names and drops the redundant name for singleton families', () => {
+    const catalog = buildCatalog(schemas, groups, 4)
+    const summary = capabilitySummary(catalog, 100000)
+
+    expect(summary).toContain('member tools listed')
+    expect(summary).toContain('browser: browser_click, browser_open')
+    expect(summary).toContain('database: db_query, db_tables')
+    expect(summary).not.toContain('standalone: standalone')
+    expect(summary.split('\n')).toContain('standalone')
+  })
+
+  it('sorts members so registration order cannot change the summary', () => {
+    const group = {
+      id: 'browser',
+      description: 'Browser tools',
+      aliases: [],
+      include: ['browser_*'],
+    }
+    const forward = buildCatalog([
+      schema('browser_open', 'Open a web page'),
+      schema('browser_click', 'Click a page element'),
+    ], [group], 4)
+    const reverse = buildCatalog([
+      schema('browser_click', 'Click a page element'),
+      schema('browser_open', 'Open a web page'),
+    ], [group], 4)
+
+    expect(capabilitySummary(forward, 100000)).toContain('browser: browser_click, browser_open')
+    expect(capabilitySummary(reverse, 100000)).toBe(capabilitySummary(forward, 100000))
+  })
+
+  it('drops the repeated name for a namespaced singleton family', () => {
+    const catalog = buildCatalog([schema('workflow', 'Run a workflow')], [{
+      id: 'auto:workflow',
+      description: 'Workflow tools',
+      aliases: [],
+      include: ['workflow'],
+    }], 4)
+    const summary = capabilitySummary(catalog, 100000)
+
+    expect(summary.split('\n')).toContain('auto:workflow')
+    expect(summary).not.toContain('auto:workflow: workflow')
+  })
+
+  it('drops the repeated name for a colon-qualified singleton family', () => {
+    const catalog = buildCatalog([schema('mcp:fs:read', 'Read a file')], [], 4)
+    const summary = capabilitySummary(catalog, 100000)
+
+    expect(summary.split('\n')).toContain('mcp:fs:read')
+    expect(summary).not.toContain('mcp:fs:read: mcp:fs:read')
+  })
+
+  it('degrades the whole summary to class ids instead of cutting names', () => {
+    const catalog = buildCatalog(schemas, groups, 4)
+    const summary = capabilitySummary(catalog, 150)
+
+    expect(summary.length).toBeLessThanOrEqual(150)
+    expect(summary.split('\n')).toEqual([
+      'Deferred capability classes (member tools omitted to fit the budget; search to load definitions):',
+      'browser',
+      'database',
+      'standalone',
+    ])
+  })
+
+  it('drops whole class lines and counts them when even ids exceed the budget', () => {
+    const schemas = Array.from({ length: 20 }, (_, index) => schema(`tool${String(index).padStart(2, '0')}`, 'Tool'))
+    const catalog = buildCatalog(schemas, [], 4)
+    const summary = capabilitySummary(catalog, 180)
+    const [header, ...rest] = summary.split('\n')
+    const marker = rest.at(-1) ?? ''
+    const omitted = Number(/^… (\d+) more classes omitted$/u.exec(marker)?.[1])
+
+    expect(header).toContain('member tools omitted')
+    expect(omitted).toBeGreaterThan(0)
+    expect(rest.length - 1 + omitted).toBe(20)
+    for (const line of rest.slice(0, -1)) expect(line).toMatch(/^tool\d{2}$/u)
+    expect(summary.length).toBeLessThanOrEqual(180)
+  })
+
+  it('uses a singular marker when a single class line is omitted', () => {
+    const longId = 'z'.repeat(200)
+    const catalog = buildCatalog([
+      schema('a', 'Tool A'),
+      schema('long', 'Tool Long'),
+    ], [
+      { id: 'a', description: 'Family A', aliases: [], include: ['a'] },
+      { id: longId, description: 'Family Long', aliases: [], include: ['long'] },
+    ], 4)
+    const summary = capabilitySummary(catalog, 160)
+
+    expect(summary.split('\n').at(-1)).toBe('… 1 more class omitted')
   })
 })

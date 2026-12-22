@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The frozen capability summary now lists each deferred family with its member
+  tool names instead of the family description; a single-member family whose id
+  already names its only tool (including a namespaced id such as
+  `auto:workflow`) is listed bare. Full definitions still load on demand via
+  search, so the summary stays a compact routing map. When the summary exceeds
+  its character budget it falls back to whole class ids and then drops whole
+  class lines with a count; names are never cut in half. Member names are
+  sorted, and a disabled edit refreshes the summary when a family member is
+  removed or added.
+- The discovery prompt no longer repeats the search mechanics, retry, status,
+  and result-shape guidance already carried by the `tool_search` and
+  `tool_dispatch` schemas; it keeps the trigger, policy, family, and skill
+  guidance. The same coupling stays covered by the tool-description assertions.
+
 ## [0.11.0] - 2026-12-22
 
 ### Added

@@ -494,12 +494,13 @@ describe('search and dispatch cost', () => {
     expect(pinned.tools.map(tool => tool.name)).not.toContain('bash')
   })
 
-  it('keeps the capability summary byte-stable and free of member lists', async () => {
+  it('keeps the capability summary byte-stable and lists member tool names', async () => {
     const { ctx, agent } = await setup()
     const first = await assemble(ctx, agent)
     const summary = first.sections.find(section => section.name === 'dsh-progressive-tools:capabilities')?.text ?? ''
     expect(summary).toContain('browser:')
-    expect(summary).not.toContain('browser_open')
+    expect(summary).toContain('browser_open')
+    expect(summary).toContain('browser_click')
     await execute(ctx, agent, 'tool_search', { query: 'browser' }, 'summary-search')
     const second = await assemble(ctx, agent)
     expect(second.sections.find(section => section.name === 'dsh-progressive-tools:capabilities')?.text).toBe(summary)

@@ -157,16 +157,26 @@ describe('progressive tools plugin', () => {
     const assembled = await assemble(ctx, agent)
     const text = assembled.sections.find(section => section.name === 'dsh-progressive-tools:discovery')?.text ?? ''
     expect(text).toContain('Inspect the deferred catalog before answering')
-    expect(text).toContain('If you are unsure whether a capability exists, search for it before answering')
     expect(text).toContain('Search before guessing, before answering that you lack the capability, and before asking the user to install or enable a tool')
     expect(text).toContain('needed capability class')
     expect(text).toContain('One search also exposes the whole family')
     expect(text).toContain('do not search a name you invented just to confirm it exists')
     expect(text).not.toContain('should be refused without searching')
-    const description = assembled.tools.find(schema => schema.name === 'tool_search')?.description ?? ''
+    const search = assembled.tools.find(schema => schema.name === 'tool_search')
+    const searchParameters = search?.parameters as {
+      properties?: Record<string, { description?: string }>
+    } | undefined
+    const description = search?.description ?? ''
     expect(description).toContain('Inspect the deferred catalog before answering')
     expect(description).toContain('when unsure whether a capability exists, search for it first')
     expect(description).toContain('Do not search merely to confirm a guessed name')
+    expect(description).toContain("Use the request's own nouns, then dispatch the exact match with tool_dispatch")
+    expect(searchParameters?.properties?.query?.description)
+      .toContain('retry once with a short English equivalent')
+    expect(searchParameters?.properties?.action?.description)
+      .toContain('list every deferred family and its member names')
+    const dispatchDescription = assembled.tools.find(schema => schema.name === 'tool_dispatch')?.description ?? ''
+    expect(dispatchDescription).toContain('value is the target canonical value')
   })
 
   it('omits the family hint when family discovery is matched', async () => {
@@ -1056,7 +1066,7 @@ describe('progressive tools plugin', () => {
     expect(capabilities?.text).not.toContain('database:')
   })
 
-  it('refreshes the capability summary only when a disabled edit changes the family set', async () => {
+  it('refreshes the capability summary when a disabled edit removes a family', async () => {
     let live: object | undefined
     const { agent, ctx } = await setup(undefined, {}, config => {
       live = Reflect.get(config as object, 'disabledTools') as object
@@ -1069,6 +1079,23 @@ describe('progressive tools plugin', () => {
     expect(await capabilities()).not.toContain('database:')
     writeVolatile(live, [])
     expect(await capabilities()).toContain('database:')
+  })
+
+  it('refreshes the capability summary when a disabled edit removes one member of a family', async () => {
+    let live: object | undefined
+    const { agent, ctx } = await setup(undefined, {}, config => {
+      live = Reflect.get(config as object, 'disabledTools') as object
+    })
+    const capabilities = async () => (await assemble(ctx, agent)).sections
+      .find(section => section.name === 'dsh-progressive-tools:capabilities')?.text ?? ''
+    expect(await capabilities()).toContain('browser: browser_click, browser_open')
+    if (live === undefined) throw new Error('volatile disabled config reference missing')
+    writeVolatile(live, ['browser_click'])
+    const afterDisable = await capabilities()
+    expect(afterDisable).toContain('browser: browser_open')
+    expect(afterDisable).not.toContain('browser_click')
+    writeVolatile(live, [])
+    expect(await capabilities()).toContain('browser: browser_click, browser_open')
   })
 
   it('removes disabled tool guidance in dynamic mode', async () => {

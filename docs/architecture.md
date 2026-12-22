@@ -51,8 +51,8 @@ restrictable tool for that agent. The managed set also excludes
 `disabledTools`; a disabled name is absent from search and `status`. A
 disabled-only edit reuses the frozen surface candidates and filters out the new
 names; the stable-set derivation does not re-scan the live registry. The
-capability summary stays frozen across that edit unless a family appears or
-disappears. A deliberate composition change may alter the prefix once.
+capability summary stays frozen across that edit unless its family or member
+set changes. A deliberate composition change may alter the prefix once.
 
 `deferToolGuidance` removes a prompt section only when its name is an exact
 hidden-tool slot (`tool:<name>` or `tool:<name>:...`). A disabled tool's slot is

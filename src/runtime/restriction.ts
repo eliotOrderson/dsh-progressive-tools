@@ -16,6 +16,19 @@ import { ensureState, restoreFromEvents } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
 import { expireGroups, restoreSnapshot, snapshotState } from './progressive.js'
 import type { Runtime } from './install.js'
+import type { ToolCatalog } from '../types/index.js'
+
+function catalogMembers(catalog: ToolCatalog): ReadonlySet<string> {
+  const members = new Set<string>()
+  for (const group of catalog.groups.values()) {
+    for (const tool of group.tools) members.add(`${group.id}\u0000${tool.name}`)
+  }
+  return members
+}
+
+function sameMembers(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return left.size === right.size && [...left].every(member => right.has(member))
+}
 
 function mutateRestriction<T>(runtime: Runtime, operation: () => T): T {
   runtime.restrictionMutationDepth += 1
@@ -198,7 +211,7 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   const patternsChanged = !samePatterns(state.patterns, runtime.config.alwaysVisible)
   const disabledChanged = !samePatterns(state.disabled, runtime.config.disabledTools)
   const overridesChanged = !sameOverrides(state.overrides, currentOverrides)
-  const previousGroups = new Set(state.progressive.catalog.groups.keys())
+  const previousMembers = catalogMembers(state.progressive.catalog)
   if (patternsChanged || disabledChanged || overridesChanged) {
     state.patterns = [...runtime.config.alwaysVisible]
     state.disabled = [...runtime.config.disabledTools]
@@ -211,12 +224,11 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   }
   const rebuilt = state.catalogDirty
   if (rebuilt) rebuildStableCatalog(runtime, state)
-  // Keep the frozen summary for a disabled-only edit unless a family appeared
-  // or disappeared. The late-registration freeze still wins over a stale but
-  // harmless summary; an empty family must disappear from the prompt.
-  const groupsChanged = previousGroups.size !== state.progressive.catalog.groups.size
-    || [...previousGroups].some(id => !state.progressive.catalog.groups.has(id))
-  if (patternsChanged || overridesChanged || (disabledChanged && groupsChanged)) {
+  // Keep the frozen summary for a disabled-only edit while the family and
+  // member set is unchanged; the summary advertises tool names, so a removed
+  // member must disappear rather than remain a routing target.
+  const membersChanged = !sameMembers(previousMembers, catalogMembers(state.progressive.catalog))
+  if (patternsChanged || overridesChanged || (disabledChanged && membersChanged)) {
     state.capabilityText = undefined
   }
   if (rebuilt || state.restriction === undefined) installStableRestriction(runtime, state)
