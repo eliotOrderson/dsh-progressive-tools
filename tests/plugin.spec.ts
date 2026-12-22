@@ -60,6 +60,7 @@ async function setup(
   session: Session = createTestSession(SessionId('progressive-agent')),
   overrides: ProgressiveConfig = {},
   capture?: (config: ProgressiveConfig) => void,
+  beforeAgent?: (ctx: Context) => void,
 ) {
   const ctx = new Context()
   await mountCore(ctx)
@@ -97,6 +98,7 @@ async function setup(
     ctx: scope.ctx,
   })
   scope.ctx.tools.register(tool('report'))
+  beforeAgent?.(ctx)
   emitAgentEvent(ctx, agent, 'agent/created', { source: 'startup' })
   return { agent, ctx, plugin, scope }
 }
@@ -424,6 +426,49 @@ describe('progressive tools plugin', () => {
     const status = await execute(ctx, agent, 'tool_search', { action: 'status' }, 'own-scope-status')
     const groups = status.isError ? [] : (status.value as { groups: { id: string }[] }).groups.map(group => group.id)
     expect(groups).not.toContain('report')
+  })
+
+  it('keeps a registered provider-gated tool available when its agent route becomes ready', async () => {
+    let ready = false
+    const web = tool('web_search')
+    const registry = {
+      get: (name: string, scope?: unknown) =>
+        name === 'web_search' && (scope === undefined || ready) ? web : undefined,
+      getAll: (scope?: unknown) => scope === undefined || ready ? [web] : [],
+    }
+    const { agent, ctx } = await setup(undefined, {}, undefined, context => {
+      context.tools.include(registry)
+    })
+
+    expect((await assemble(ctx, agent)).tools.map(schema => schema.name)).not.toContain('web_search')
+    ready = true
+    expect((await assemble(ctx, agent)).tools.map(schema => schema.name)).toContain('web_search')
+    const direct = await execute(ctx, agent, 'web_search', {}, 'conditional-web')
+    expect(direct.isError).toBe(false)
+  })
+
+  it('does not promote an exact alwaysVisible tool registered after the freeze', async () => {
+    const { agent, ctx } = await setup(undefined, { alwaysVisible: ['late_exact'] })
+    await assemble(ctx, agent)
+    ctx.tools.register(tool('late_exact'))
+
+    const assembled = await assemble(ctx, agent)
+    expect(assembled.tools.map(schema => schema.name)).not.toContain('late_exact')
+    const status = await execute(ctx, agent, 'tool_search', { action: 'status' }, 'late-exact-status')
+    const groups = status.isError
+      ? []
+      : (status.value as { groups: { id: string }[] }).groups.map(group => group.id)
+    expect(groups).toContain('late_exact')
+  })
+
+  it('drops a removed stable tool without failing the restriction', async () => {
+    let dispose!: () => void
+    const { agent, ctx } = await setup(undefined, {}, undefined, context => {
+      dispose = context.tools.register(tool('read'))
+    })
+    expect((await assemble(ctx, agent)).tools.map(schema => schema.name)).toContain('read')
+    dispose()
+    expect((await assemble(ctx, agent)).tools.map(schema => schema.name)).not.toContain('read')
   })
 
   it('discovers whole families from one search so siblings dispatch without re-searching', async () => {

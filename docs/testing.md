@@ -18,10 +18,13 @@ The suites use the real `AgentLoop`, real scope binding (`createScope` plus
 When adding a host-shape scenario, model the scope layering instead of
 registering everything globally. The PTC suite mounts the real PTC root and
 checks that the plugin leaves its generated SDK unchanged without launching an
-interpreter. The request suite intercepts streaming and needs no provider or
-credentials. `pnpm run baseline` is a character measurement, not a paid task
-run. `pnpm run test:coverage` is available but is separate from the release
-check.
+interpreter. The tool-web integration suite mounts the real
+`@deepseek-ai/dsh-tool-web` plugin in a preset scope with a fake web readiness
+service, toggles readiness after the first stable freeze, and checks both the
+assembled surface and a dispatched `web_search`. The request suite intercepts
+streaming and needs no provider or credentials. `pnpm run baseline` is a
+character measurement, not a paid task run. `pnpm run test:coverage` is
+available but is separate from the release check.
 
 The browser page suites run the shipped `client.js` against a minimal hook
 fixture and fake slot, locale, session, and remote services; they do not render

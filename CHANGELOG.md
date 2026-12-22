@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A provider-gated tool such as `web_search` is allowed in advance when its
+  exact `alwaysVisible` name is offered by an inherited inclusion at the first
+  stable freeze. It now appears when the provider admits it to the Agent
+  instead of staying hidden after a restart. A tool registered after the
+  freeze still enters the deferred catalog only.
+
 ## [0.12.0] - 2026-12-22
 
 ### Changed

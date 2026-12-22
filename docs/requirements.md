@@ -24,7 +24,7 @@ and still route deferred calls through ordinary execution policy.
 
 | ID | Requirement | Acceptance |
 | --- | --- | --- |
-| R1 | The first `AgentLoop` request carries the stable surface; discovery changes history only. | `agent-loop.spec.ts` |
+| R1 | The first `AgentLoop` request carries the stable surface; discovery changes history only. An exact `alwaysVisible` name offered by an inherited inclusion is admitted when its provider makes it ready, even after the surface froze. | `agent-loop.spec.ts`, `plugin.spec.ts`, `tool-web.spec.ts` |
 | R2 | `tool_search` returns bounded exact definitions plus family and status data; an unseen name cannot be guessed. | `catalog.spec.ts`, `render.spec.ts`, `plugin.spec.ts` |
 | R3 | `tool_dispatch` resolves the exact target and re-enters the ordinary execution pipeline with the original agent, signal, and root call identity. | `plugin.spec.ts` |
 | R4 | Enabled, deferred, and disabled states apply globally through configuration and per session through the session log. | `plugin.spec.ts`, `session-tools.spec.ts` |

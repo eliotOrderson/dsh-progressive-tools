@@ -30,6 +30,18 @@ function sameMembers(left: ReadonlySet<string>, right: ReadonlySet<string>): boo
   return left.size === right.size && [...left].every(member => right.has(member))
 }
 
+function isRestrictable(state: AgentState, name: string): boolean {
+  let dispose: (() => void) | undefined
+  try {
+    dispose = state.agent.ctx.tools.restrict({ allow: [name] })
+    return true
+  } catch {
+    return false
+  } finally {
+    dispose?.()
+  }
+}
+
 function mutateRestriction<T>(runtime: Runtime, operation: () => T): T {
   runtime.restrictionMutationDepth += 1
   try {
@@ -89,28 +101,46 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
   disposeRestriction(runtime, state)
   const ownNames = ownScopedNames(runtime, state.agent)
   const schemas = cloneSchemas(state.agent.ctx.tools.getAll(state.agent))
+  const fixed = fixedSurfaceNames(config)
   if (state.stableCandidates === undefined) {
-    const surface = stableSurfaceNames(schemas, config)
+    // Exact alwaysVisible entries may be offered by an inclusion that gates
+    // them per Agent (for example a provider-readiness check). Allow those
+    // names in advance; names unknown at this freeze stay late registrations.
+    const knownExact = config.alwaysVisible
+      .filter(pattern => !pattern.includes('*'))
+      .filter(name => !ownNames.has(name)
+        && !fixed.has(name)
+        && !schemas.some(schema => schema.name === name)
+        && isRestrictable(state, name))
+    const candidates = [...new Set([
+      ...schemas.map(schema => schema.name),
+      ...knownExact,
+    ])].map(name => ({ name }))
+    const surface = stableSurfaceNames(candidates, config)
     // Freeze the global direct candidates before any session choices. A later
     // global disabled-only edit filters this set instead of rescanning live
     // schemas, so a tool registered after the first assembly cannot become
     // directly visible without an explicit session choice.
     state.stableCandidates = new Set([
       ...surface,
-      ...stableSurfaceNames(schemas, { ...config, disabledTools: [] }),
+      ...stableSurfaceNames(candidates, { ...config, disabledTools: [] }),
     ])
     state.patterns = [...config.alwaysVisible]
   }
-  const fixed = fixedSurfaceNames(config)
   const globalDisabled = new Set(config.disabledTools)
   const baseEnabled = new Set([...state.stableCandidates].filter(name => !globalDisabled.has(name)))
   for (const name of ownNames) baseEnabled.add(name)
+  const surfaceNames = new Set([
+    ...schemas.map(schema => schema.name),
+    ...ownNames,
+    ...state.stableCandidates,
+  ])
   const surface = resolveSessionSurface(
-    schemas
-      .filter(schema => schema.name !== 'run_code')
-      .map(schema => ({
-        name: schema.name,
-        fixed: fixed.has(schema.name) || ownNames.has(schema.name),
+    [...surfaceNames]
+      .filter(name => name !== 'run_code')
+      .map(name => ({
+        name,
+        fixed: fixed.has(name) || ownNames.has(name),
         autoloadable: true,
       })),
     baseEnabled,
@@ -118,7 +148,7 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
     state.overrides,
   )
   const available = new Set(schemas.map(schema => schema.name))
-  state.stableNames = new Set([...surface.enabled].filter(name => available.has(name)))
+  state.stableNames = new Set(surface.enabled)
   state.disabled = [...config.disabledTools]
   state.disabledNames = new Set([...surface.disabled]
     .filter(name => available.has(name) && !ownNames.has(name) && !fixed.has(name)))
@@ -195,9 +225,11 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
   const desired = state.stableNames
   if (desired === undefined) return
   const ownNames = ownScopedNames(runtime, state.agent)
-  const unrestricted = state.agent.ctx.tools.getAll(state.agent).map(definition => definition.name)
-  const allow = unrestricted
-    .filter(name => name !== 'run_code' && !ownNames.has(name) && desired.has(name))
+  const current = new Set(state.agent.ctx.tools.getAll(state.agent).map(definition => definition.name))
+  const allow = [...desired]
+    .filter(name => name !== 'run_code'
+      && !ownNames.has(name)
+      && (current.has(name) || isRestrictable(state, name)))
     .sort()
   if (allow.length === 0) return
   state.restriction = mutateRestriction(runtime, () => state.agent.ctx.tools.restrict({ allow }))

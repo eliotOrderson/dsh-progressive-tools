@@ -42,7 +42,11 @@ enter the deferred catalog. The `tools:sdk` section is regenerated from the
 enumerable definitions with the active PTC runtime's program format; a PTC
 root itself is left untouched because its bindings are not enumerable.
 
-The global direct candidate set never grows after the first assembly.
+The global direct candidate set never grows after the first assembly. An exact
+`alwaysVisible` name that an inherited inclusion offers but has not yet admitted
+to this Agent is kept in the frozen candidate set, so it appears when the
+inclusion makes it ready; a tool registered after the freeze is still
+catalog-only.
 `tools/change` marks the catalog dirty and the next prepare rebuilds the
 searchable catalog from the unrestricted view, so a newly installed tool is
 discoverable in the same session without altering its prefix. An explicit
