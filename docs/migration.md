@@ -1,6 +1,6 @@
 # Upgrade guide
 
-## Unreleased
+## Upgrade to 0.13.0
 
 This release changes the configuration shape and removes the old dynamic mode.
 It adds support for DSH `0.3.0-rc.5` while retaining `0.3.0-rc.4`. Both host
