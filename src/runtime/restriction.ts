@@ -8,13 +8,12 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { buildCatalog } from '../catalog/build.js'
 import { samePatterns } from '../config/patterns.js'
-import { baseSurfaceNames, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
+import { fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
 import { cloneSchemas } from '../protocol/events.js'
 import { resolveSessionSurface } from '../shared/session-surface.js'
 import { sameOverrides } from '../shared/session.js'
 import { ensureState, restoreFromEvents } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
-import { expireGroups, restoreSnapshot, snapshotState } from './progressive.js'
 import type { Runtime } from './install.js'
 import type { ToolCatalog } from '../types/index.js'
 
@@ -84,6 +83,7 @@ function preparePtcRoot(runtime: Runtime, state: AgentState): boolean {
     }
     state.ptcRoot = true
     disposeRestriction(runtime, state)
+    clearInjected(state)
     return true
   }
   if (state.ptcRoot) {
@@ -157,7 +157,7 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
     && !state.stableNames!.has(schema.name)
     && !state.disabledNames.has(schema.name),
   )
-  state.progressive.catalog = buildCatalog(managed, config.groups, config.charactersPerToken)
+  state.catalog = buildCatalog(managed, config.groups, config.charactersPerToken)
   // Discovered names deliberately survive registry refreshes (for example a
   // provider reconnect); dispatch validates catalog membership at call time.
   if (!state.restored) {
@@ -165,59 +165,6 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
     state.restored = true
   }
   state.catalogDirty = false
-}
-
-function rebuildDynamicCatalog(runtime: Runtime, state: AgentState): void {
-  const config = runtime.config
-  const previous = snapshotState(state.progressive)
-  disposeRestriction(runtime, state)
-  const ownNames = ownScopedNames(runtime, state.agent)
-  const unrestricted = cloneSchemas(state.agent.ctx.tools.getAll(state.agent))
-  const restrictable = unrestricted.filter(schema => !ownNames.has(schema.name))
-  const fixed = fixedSurfaceNames(config)
-  const globalDisabled = new Set(config.disabledTools)
-  const base = baseSurfaceNames(restrictable, config)
-  const surface = resolveSessionSurface(
-    restrictable.map(schema => ({
-      name: schema.name,
-      fixed: fixed.has(schema.name),
-      autoloadable: true,
-    })),
-    base,
-    globalDisabled,
-    state.overrides,
-  )
-  const disabledNames = new Set([...surface.disabled]
-    .filter(name => restrictable.some(schema => schema.name === name)))
-  state.progressive.catalog = buildCatalog(
-    restrictable.filter(schema => !surface.enabled.has(schema.name) && !disabledNames.has(schema.name)),
-    config.groups,
-    config.charactersPerToken,
-  )
-  state.restrictableNames = new Set(restrictable
-    .filter(schema => !disabledNames.has(schema.name))
-    .map(schema => schema.name))
-  state.eagerNames = new Set(surface.enabled)
-  state.disabledNames = disabledNames
-  if (state.restored) restoreSnapshot(state.progressive, previous)
-  else {
-    restoreFromEvents(runtime, state)
-    state.restored = true
-  }
-  state.catalogDirty = false
-}
-
-export function installDynamicRestriction(runtime: Runtime, state: AgentState): void {
-  disposeRestriction(runtime, state)
-  const allow = new Set(state.eagerNames)
-  for (const groupId of state.progressive.active.keys()) {
-    const group = state.progressive.catalog.groups.get(groupId)
-    if (group === undefined) continue
-    for (const tool of group.tools) {
-      if (state.restrictableNames.has(tool.name)) allow.add(tool.name)
-    }
-  }
-  state.restriction = mutateRestriction(runtime, () => state.agent.ctx.tools.restrict({ allow: [...allow].sort() }))
 }
 
 function installStableRestriction(runtime: Runtime, state: AgentState): void {
@@ -235,6 +182,32 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
   state.restriction = mutateRestriction(runtime, () => state.agent.ctx.tools.restrict({ allow }))
 }
 
+export function syncInjected(runtime: Runtime, state: AgentState): void {
+  if (!runtime.config.mode.includes('native-call') || state.ptcRoot) {
+    clearInjected(state)
+    return
+  }
+  const setInjected = runtime.setInjected
+  if (setInjected === undefined) {
+    throw new Error('a mode set that includes native-call requires ToolsService.setInjected from the stable-direct host patch')
+  }
+  const desired = new Set<string>()
+  for (const name of [...state.directCallable, ...state.skillGranted]) {
+    if (!state.disabledNames.has(name) && state.catalog.tools.has(name)) desired.add(name)
+  }
+  if (sameMembers(state.injectedNames, desired)) return
+  clearInjected(state)
+  if (desired.size === 0) return
+  state.injected = setInjected(state.agent, [...desired].sort())
+  state.injectedNames = desired
+}
+
+export function clearInjected(state: AgentState): void {
+  state.injected?.()
+  state.injected = undefined
+  state.injectedNames = new Set()
+}
+
 export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   runtime.refreshSurface()
   const state = ensureState(runtime, agent)
@@ -243,7 +216,7 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   const patternsChanged = !samePatterns(state.patterns, runtime.config.alwaysVisible)
   const disabledChanged = !samePatterns(state.disabled, runtime.config.disabledTools)
   const overridesChanged = !sameOverrides(state.overrides, currentOverrides)
-  const previousMembers = catalogMembers(state.progressive.catalog)
+  const previousMembers = catalogMembers(state.catalog)
   if (patternsChanged || disabledChanged || overridesChanged) {
     state.patterns = [...runtime.config.alwaysVisible]
     state.disabled = [...runtime.config.disabledTools]
@@ -259,31 +232,13 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   // Keep the frozen summary for a disabled-only edit while the family and
   // member set is unchanged; the summary advertises tool names, so a removed
   // member must disappear rather than remain a routing target.
-  const membersChanged = !sameMembers(previousMembers, catalogMembers(state.progressive.catalog))
+  const membersChanged = !sameMembers(previousMembers, catalogMembers(state.catalog))
   if (patternsChanged || overridesChanged || (disabledChanged && membersChanged)) {
     state.capabilityText = undefined
   }
-  if (rebuilt || state.restriction === undefined) installStableRestriction(runtime, state)
-  return state
-}
-
-export function prepareDynamicState(runtime: Runtime, agent: Agent, turn: number): AgentState {
-  runtime.refreshSurface()
-  const state = ensureState(runtime, agent)
-  if (preparePtcRoot(runtime, state)) return state
-  const currentOverrides = runtime.readSessionOverrides(agent).tools
-  const overridesChanged = !sameOverrides(state.overrides, currentOverrides)
-  if (!samePatterns(state.patterns, runtime.config.alwaysVisible)
-    || !samePatterns(state.disabled, runtime.config.disabledTools)
-    || overridesChanged) {
-    state.patterns = [...runtime.config.alwaysVisible]
-    state.disabled = [...runtime.config.disabledTools]
-    if (overridesChanged) state.overrides = [...currentOverrides]
-    state.catalogDirty = true
+  if (rebuilt || state.restriction === undefined) {
+    installStableRestriction(runtime, state)
   }
-  state.progressive.currentTurn = Math.max(state.progressive.currentTurn, turn)
-  if (state.catalogDirty) rebuildDynamicCatalog(runtime, state)
-  expireGroups(state.progressive, state.progressive.currentTurn, runtime.config)
-  installDynamicRestriction(runtime, state)
+  syncInjected(runtime, state)
   return state
 }

@@ -1,6 +1,6 @@
 /**
- * Stable search result shaping and the two search-tool bodies. The canonical
- * value carries everything resume needs; the rendered text is derived later.
+ * Search result shaping and the search-tool body. The canonical value carries
+ * everything resume needs; the rendered text is derived later.
  */
 
 import type { InferValue, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -9,30 +9,16 @@ import { searchTools } from '../catalog/search.js'
 import type { JsonValue } from '../config/schema.js'
 import { cloneSchemas, discoveredFromSearchValue, isRecord, seenDefinitionIds } from '../protocol/events.js'
 import { definitionIdsOf, projectSearch, SEARCH_PROTOCOL_V3 } from '../protocol/projection.js'
-import { legacySearchResultSchema, proxyResultSchema, proxyStateMeta } from '../protocol/results.js'
-import type { DeferredGroupSummary, DeferredToolMatch, ProxySearchResultValue } from '../types/index.js'
-import { latestTurn } from './agent-state.js'
+import { proxyResultSchema, proxyStateMeta } from '../protocol/results.js'
+import type { DeferredToolMatch, ProxySearchResultValue } from '../types/index.js'
 import type { AgentState } from './agent-state.js'
-import { proposeSearch } from './progressive.js'
-import { prepareDynamicState, prepareStableState } from './restriction.js'
+import { prepareStableState } from './restriction.js'
 import type { Runtime } from './install.js'
 
 export interface SearchArguments {
   readonly query?: string
-  readonly action?: 'search' | 'status'
-  readonly max_results?: number
-  readonly reload?: boolean
-}
-
-export interface LegacySearchArguments {
-  readonly query?: string
-  readonly action?: 'search' | 'status' | 'reset'
-  readonly max_results?: number
-}
-
-function clampLimit(runtime: Runtime, requested: number | undefined): number {
-  if (requested === undefined) return runtime.config.maxResults
-  return Math.min(Math.max(requested, 1), runtime.config.maxResults)
+  readonly tool_schema?: boolean
+  readonly family?: boolean
 }
 
 export function searchPresentationMeta(runtime: Runtime, value: unknown): JsonValue {
@@ -40,11 +26,13 @@ export function searchPresentationMeta(runtime: Runtime, value: unknown): JsonVa
     const resume = typeof value.resume === 'string' ? value.resume : ''
     const pending = runtime.pendingCumulative.get(resume)
     const discovered = pending?.names ?? discoveredFromSearchValue(value) ?? []
+    const directCallable = pending?.directCallable
     const omitted = pending?.omittedDefinitionTokens ?? 0
     return {
       protocol: SEARCH_PROTOCOL_V3,
-      action: value.action === 'status' ? 'status' : 'search',
+      action: 'search',
       discoveredTools: [...discovered],
+      ...(directCallable === undefined ? {} : { directCallableTools: [...directCallable] }),
       definitions: definitionIdsOf(value),
       omittedDefinitionTokens: omitted,
       estimatedSavedTokens: omitted,
@@ -57,71 +45,58 @@ function isV3Record(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && value.protocol === SEARCH_PROTOCOL_V3
 }
 
+function effectiveDirectCallable(state: AgentState, names: Iterable<string>): string[] {
+  return [...new Set(names)]
+    .filter(name => !state.disabledNames.has(name) && state.catalog.tools.has(name))
+    .sort()
+}
+
 function currentSearchResult(
   runtime: Runtime,
   state: AgentState,
   callId: string,
-  action: 'search' | 'status',
   query: string,
   matches: readonly DeferredToolMatch[],
-  reload: boolean,
+  forceFull: boolean,
+  showFamily: boolean,
 ): Record<string, unknown> {
   const config = runtime.config
   const resume = String(callId)
-  if (action === 'status') {
-    runtime.pendingCumulative.set(resume, {
-      names: [...state.discovered].sort(),
-      omittedDefinitionTokens: state.progressive.catalog.totalEstimatedTokens,
-    })
-    return {
-      protocol: SEARCH_PROTOCOL_V3,
-      mode: 'stable-proxy',
-      action,
-      query: '',
-      matches: [],
-      families: [],
-      groups: deferredGroupSummaries(state),
-      instruction: `Use ${config.toolName} with a task-oriented query to load exact deferred definitions. Status does not repeat parameter schemas.`,
-      resume,
-    }
-  }
   const projected = projectSearch({
     query,
     ranked: matches,
     guidance: state.guidance,
     seenDefinitions: seenDefinitionIds(state.agent),
-    reload,
+    forceFull,
+    showFamily,
     repeatDefinitions: config.repeatDefinitions,
     maxResultCharacters: config.maxResultCharacters,
     familyDiscovery: config.familyDiscovery,
     skillGranted: state.skillGranted,
     dispatchToolName: config.dispatchToolName,
-    searchToolName: config.toolName,
+    mode: config.mode,
     markerSalt: state.markerSalt,
   })
   const cumulative = new Set(state.discovered)
   for (const name of projected.discoveredNames) cumulative.add(name)
+  const directCallable = config.mode.includes('native-call')
+    ? effectiveDirectCallable(state, [...state.directCallable, ...projected.loadedNames])
+    : undefined
   runtime.pendingCumulative.set(resume, {
     names: [...cumulative].sort(),
-    omittedDefinitionTokens: state.progressive.catalog.totalEstimatedTokens,
+    omittedDefinitionTokens: state.catalog.totalEstimatedTokens,
+    ...(directCallable === undefined ? {} : { directCallable: [...directCallable].sort() }),
   })
-  return { ...projected.result, resume }
-}
-
-function deferredGroupSummaries(state: AgentState): DeferredGroupSummary[] {
-  return [...state.progressive.catalog.groups.values()]
-    .map(group => ({
-      id: group.id,
-      description: group.description.slice(0, 180),
-      tools: group.tools.map(tool => tool.name),
-    }))
-    .sort((left, right) => left.id.localeCompare(right.id))
+  return {
+    ...projected.result,
+    ...(directCallable === undefined ? {} : { directCallableTools: [...directCallable].sort() }),
+    resume,
+  }
 }
 
 function stableSearchResult(
   runtime: Runtime,
   state: AgentState,
-  action: 'search' | 'status',
   query: string,
   matches: readonly DeferredToolMatch[],
 ): ProxySearchResultValue {
@@ -146,21 +121,18 @@ function stableSearchResult(
   return {
     protocol: 'dsh-progressive-tools/v2',
     mode: 'stable-proxy',
-    action,
+    action: 'search',
     query,
     matches,
-    ...(action === 'status' ? { groups: deferredGroupSummaries(state) } : {}),
     stableTools: [...state.stableNames ?? []].sort(),
     discoveredTools: [...newlyDiscovered].sort(),
     discoveredCount: allDiscovered.size,
     allDiscoveredTools: [...allDiscovered].sort(),
-    catalogTools: state.progressive.catalog.tools.size,
+    catalogTools: state.catalog.tools.size,
     estimatedVisibleTokens,
-    estimatedCatalogTokens: state.progressive.catalog.totalEstimatedTokens,
-    estimatedSavedTokens: state.progressive.catalog.totalEstimatedTokens,
-    instruction: action === 'search'
-      ? `Call ${config.dispatchToolName} with the exact name in its "tool" field and arguments matching its parameters schema.`
-      : `Use ${config.toolName} with a task-oriented query to load exact deferred definitions.`,
+    estimatedCatalogTokens: state.catalog.totalEstimatedTokens,
+    estimatedSavedTokens: state.catalog.totalEstimatedTokens,
+    instruction: `Call ${config.dispatchToolName} with the exact name in its "tool" field and arguments matching its parameters schema.`,
   }
 }
 
@@ -172,34 +144,19 @@ export async function executeSearch(
   const config = runtime.config
   if (exec.agent === undefined) throw new Error(`${config.toolName} requires an agent-scoped execution`)
   const state = prepareStableState(runtime, exec.agent)
-  const action = args.action ?? 'search'
   const query = args.query?.trim() ?? ''
-  if (action === 'search' && query === '') throw new Error('query is required when action is search')
-  const matches = action === 'search'
-    ? searchTools(state.progressive.catalog, query, clampLimit(runtime, args.max_results))
-    : []
+  if (query === '') throw new Error('query must not be empty')
+  const matches = searchTools(state.catalog, query, config.maxResults)
   if (config.legacyResults) {
-    return stableSearchResult(runtime, state, action, action === 'search' ? query : '', matches) as unknown as InferValue<typeof proxyResultSchema>
+    return stableSearchResult(runtime, state, query, matches) as unknown as InferValue<typeof proxyResultSchema>
   }
-  return currentSearchResult(runtime, state, exec.callId, action, query, matches, args.reload === true) as unknown as InferValue<typeof proxyResultSchema>
-}
-
-export async function executeLegacySearch(
-  runtime: Runtime,
-  args: LegacySearchArguments,
-  exec: ToolRunContext,
-): Promise<InferValue<typeof legacySearchResultSchema>> {
-  const config = runtime.config
-  if (exec.agent === undefined) throw new Error(`${config.toolName} requires an agent-scoped execution`)
-  const state = prepareDynamicState(runtime, exec.agent, latestTurn(exec.agent))
-  const action = args.action ?? 'search'
-  const query = args.query?.trim() ?? ''
-  if (action === 'search' && query === '') throw new Error('query is required when action is search')
-  return proposeSearch(
-    state.progressive,
-    action,
+  return currentSearchResult(
+    runtime,
+    state,
+    exec.callId,
     query,
-    clampLimit(runtime, args.max_results),
-    config,
-  ) as InferValue<typeof legacySearchResultSchema>
+    matches,
+    args.tool_schema === true,
+    args.family === true,
+  ) as unknown as InferValue<typeof proxyResultSchema>
 }

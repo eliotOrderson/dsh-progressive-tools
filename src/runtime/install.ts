@@ -23,8 +23,29 @@ import { applySkillBinding, discoverGroups } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
 import { ancestorTool, globalTool } from './dispatch.js'
 import { registerEvents } from './events.js'
+import { applyHostPatch, type HostPatchResult } from './host-patch.js'
 import { registerTools } from './registration.js'
 import { ownScopedNames } from './restriction.js'
+
+interface InjectableTools {
+  setInjected?: (agent: Agent, names: readonly string[]) => () => void
+}
+
+interface ProfileContextLike {
+  readonly installAnchor?: unknown
+}
+
+function profileInstallAnchor(ctx: Context): string | undefined {
+  try {
+    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+    if (typeof get !== 'function') return undefined
+    const profile = get.call(ctx, 'profileContext') as ProfileContextLike | undefined
+    const anchor = profile?.installAnchor
+    return typeof anchor === 'string' && anchor.length > 0 ? anchor : undefined
+  } catch {
+    return undefined
+  }
+}
 
 export interface Runtime {
   readonly ctx: Context
@@ -36,7 +57,11 @@ export interface Runtime {
   readonly liveStates: Set<AgentState>
   readonly skillBindings: ReadonlyMap<string, readonly string[]>
   readonly authorizedProxyParents: Set<ToolExecutionToken>
-  readonly pendingCumulative: Map<string, { names: readonly string[]; omittedDefinitionTokens: number }>
+  readonly pendingCumulative: Map<string, {
+    names: readonly string[]
+    directCallable?: readonly string[]
+    omittedDefinitionTokens: number
+  }>
   readonly dispatchContent: Map<ToolExecutionToken, ContentBlock[]>
   readonly pipeline: ToolExecutionPipeline
   restrictionMutationDepth: number
@@ -46,11 +71,32 @@ export interface Runtime {
   readonly currentConfig: () => ResolvedConfig
   readonly readSessionOverrides: (agent: Agent) => SessionToolOverrides
   readonly discoverGroups: (state: AgentState, groups: readonly string[]) => void
-  readonly applySkillBinding: (state: AgentState, argumentsValue: unknown, turn: number) => void
+  readonly applySkillBinding: (state: AgentState, argumentsValue: unknown) => void
+  readonly setInjected: ((agent: Agent, names: readonly string[]) => () => void) | undefined
 }
 
 export function install(ctx: Context, input: Config): void {
   const config = resolveConfig(input)
+  const setInjected = (ctx.tools as unknown as InjectableTools).setInjected
+  if (config.mode.includes('native-call') && typeof setInjected !== 'function') {
+    if (config.autoPatchHost) {
+      const installAnchor = profileInstallAnchor(ctx)
+      let result: HostPatchResult
+      try {
+        result = applyHostPatch(installAnchor === undefined ? {} : { installAnchor })
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        ctx.logger.warn(`progressive-tools: automatic host patch failed: ${reason}`)
+        throw new Error(
+          `a mode set that includes native-call requires ToolsService.setInjected from the stable-direct host patch; automatic host patch failed: ${reason}`,
+        )
+      }
+      throw new Error(result.changed
+        ? `Host patch applied to ${result.host.toolsRoot}. Restart DSH to enable direct calls. Backup: ${result.backupRoot}.`
+        : `Host patch is already applied at ${result.host.toolsRoot}, but this process does not expose ToolsService.setInjected. Restart DSH to enable direct calls.`)
+    }
+    throw new Error('a mode set that includes native-call requires ToolsService.setInjected from the stable-direct host patch')
+  }
   const overrideStore = new SessionOverrideStore(ctx)
   const runtime: Runtime = {
     ctx,
@@ -78,7 +124,8 @@ export function install(ctx: Context, input: Config): void {
     currentConfig,
     readSessionOverrides: agent => overrideStore.stateOf(agent.session),
     discoverGroups: (state, groups) => discoverGroups(state, groups),
-    applySkillBinding: (state, argumentsValue, turn) => applySkillBinding(runtime, state, argumentsValue, turn),
+    applySkillBinding: (state, argumentsValue) => applySkillBinding(runtime, state, argumentsValue),
+    setInjected: typeof setInjected === 'function' ? setInjected.bind(ctx.tools) : undefined,
   }
 
   // `alwaysVisible` is volatile: the config editor commits a new value into the

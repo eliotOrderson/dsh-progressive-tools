@@ -6,7 +6,7 @@
     <a href="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml"><img src="https://github.com/eliotOrderson/dsh-progressive-tools/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="./package.json"><img src="https://img.shields.io/github/package-json/v/eliotOrderson/dsh-progressive-tools" alt="version"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="license"></a>
-    <img src="https://img.shields.io/badge/host-0.3.0--rc.4-blue.svg" alt="host 0.3.0-rc.4">
+    <img src="https://img.shields.io/badge/host-0.3.0--rc.4%20%7C%200.3.0--rc.5-blue.svg" alt="host 0.3.0-rc.4 or 0.3.0-rc.5">
     <img src="https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-brightgreen.svg" alt="Node 24.22.3 or 26.13.1">
   </p>
   <p>
@@ -64,7 +64,7 @@ dsh web
 `@mr.robot/dsh-progressive-tools` is not on npm yet. The old
 `@everclear077/dsh-progressive-tools` package ends at `0.6.0` and targets host
 `0.1.7-rc.2`. Requirements: Node.js `^24.22.3` or `>=26.13.1`, and host
-`0.3.0-rc.4` with its exact core peer versions and a native tool root registry;
+`0.3.0-rc.4` or `0.3.0-rc.5` with matching core peer versions and a native tool root registry;
 a PTC root registry is not supported because its bindings are not exposed
 through `ctx.tools`. The unscoped npm name `dsh-progressive-tools` belongs to
 another account.
@@ -73,17 +73,64 @@ Then open **Plugins** and this plugin's entry to set each tool's state. The
 composed layer must contain one `dsh-progressive-tools` row; the dump command
 above confirms it.
 
+The default `mode: [stable-proxy, native-call]` requires the host patch in
+[`patches/@deepseek-ai__dsh-tools.stable-direct.patch`](./patches/@deepseek-ai__dsh-tools.stable-direct.patch):
+the version table maps both the `0.3.0-rc.4` and `0.3.0-rc.5` DSH/dsh-tools
+pairs to the same diff. The plugin's `engines.dsh` and core peer ranges cover
+the same two host releases.
+Neither host exposes the direct-call admission API. The plugin applies the
+bundled patch at load when the API is missing, provided
+`autoPatchHost` is true (the default), then requires a DSH restart. Set
+`mode: [stable-proxy]` for the dispatcher-only fallback; it needs no host patch.
+No separate patch download or terminal command is needed.
+
+Set `autoPatchHost: false` to disable automatic host changes. From this
+checkout, apply the same patch manually with:
+
+```sh
+pnpm run patch:host
+pnpm run patch:host -- --dry-run
+pnpm run patch:host -- --root /path/to/@deepseek-ai/dsh
+```
+
+The helper is pure Node and needs no external `patch` command. It resolves the
+host from `--root`, `DSH_ROOT`, `DSH_INSTALL_DIR`, module resolution of
+`@deepseek-ai/dsh`, then the legacy `$DSH_HOME` (default `~/.dsh`)
+`profiles/node_modules` layer. It checks the DSH/dsh-tools version pair, backs up the
+patched files, applies the patch, and verifies it. Restart DSH after it
+succeeds. It replaces files atomically and refuses targets that are symbolic
+links or resolve outside the package.
+
+Both the helper and the automatic load path write a hidden
+`.stable-direct-backup-*` directory inside the patched package with the
+original files at their relative paths. The helper prints `Backup: <path>`; the
+automatic path includes the same path in its restart error. To roll back, copy
+those files back over the host package and restart DSH.
+
+At runtime the plugin takes the running host from DSH's own profile
+`installAnchor`. This is exact even with multiple Linux, macOS, or Windows
+installations and needs neither `DSH_ROOT` nor a shared
+`profiles/node_modules` layer. If that context is unavailable, it falls back
+to `DSH_INSTALL_DIR`, resolution of `@deepseek-ai/dsh` through the host's
+module loader, and the legacy shared layer. The automatic path still requires
+one restart.
+
 ## Why
 
 Every visible tool definition consumes input tokens on every request, and
 changing that list later reduces context-cache reuse. Progressive disclosure
 needs both properties at once: a small first request and a byte-stable tool and
-system prefix on later requests. `stable-proxy`, the default mode, provides
-that contract:
+system prefix on later requests. The default `mode: [stable-proxy, native-call]`
+enables both modes; together they reproduce the previous hybrid behavior and
+provide that contract. Set `mode: [stable-proxy]` for the dispatcher-only
+fallback:
 
 <p align="center">
   <img src="docs/assets/stable-proxy-flow.svg" alt="stable-proxy flow: complete registry in process memory splits into a deferred catalog and a frozen request surface; three call paths then either skip to the ordinary pipeline, search then dispatch, or stop at the monotonic guard" width="920">
 </p>
+
+*The diagram shows the dispatcher-based stable-proxy fallback. Direct calls keep
+the same frozen surface and are also available in `tool_dispatch`.*
 
 Search changes conversation history, not the top-level tool list. Approval,
 guards, argument validation, timeout wrappers, result policy, deferred context,
@@ -94,46 +141,74 @@ search-then-dispatch round for them costs more than their schemas.
 
 ## Use
 
-The direct surface contains `tool_search`, `tool_dispatch`, the
-`alwaysVisible` tools that exist in the composition, and the host's Code Mode
-transport when the active tool mode needs it. Everything else is deferred.
-Discovery takes a task-oriented query:
+In the default `mode: [stable-proxy, native-call]`, the visible surface contains `tool_search`,
+`tool_dispatch`, the `alwaysVisible` tools that exist in the composition, and the
+host's Code Mode transport when the active tool mode needs it. Everything else is
+deferred. The stable-proxy fallback (`mode: [stable-proxy]`) keeps the same
+dispatcher-only path but does not admit direct calls. Discovery takes a
+required task-oriented query:
 
 ```json
-{ "query": "browser navigation", "max_results": 2 }
+{ "query": "browser navigation" }
 ```
 
-The model gets compact plain text, one signature per match plus one family
-line:
+The system prompt lists deferred tool names. Search returns compact plain
+text, one signature per match. Family lines, their marker legend, and parameter
+descriptions are opt-in.
 
 ```text
 wait_agent(timeout_ms?: integer) — Wait for input at your next step, including agent messages. Pending input is delivered later.
 send_message(agent: string, message: string) — Send a message to an agent. Returns delivery confirmation.
-
-family agent-teams: team_task_create, wait_agent*, send_message*
-(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = dispatchable, definition not in this result — search the exact name)
 ```
 
 `?` marks an optional parameter and enums render as `"a" | "b"`. A definition
-already shown earlier in the session returns as a signature only. When a
-signature would hide nested structure or a constrained scalar, the canonical
-schema follows on a `schema:` line; `reload: true` forces it for every match.
-The canonical result value stays JSON for programs and resume.
+already shown earlier in the session returns as a signature only. Complex
+parameter trees are flattened into indented `path: type` lines, never JSON.
+`tool_schema: true` returns a full definition even when it was already shown
+and adds parameter descriptions to every line. `family: true` adds the family
+line and marker legend. Both default to false. The canonical result value stays
+JSON for programs and resume. Search results are append-only conversation
+content and never add native definitions to the top-level request.
 
-Dispatch takes the exact name in `tool` and the target's own parameters in
-`arguments`; omit `arguments` when the target has none:
+`tool_dispatch` takes the exact name in `tool` and the target's own parameters in
+`arguments`; omit `arguments` when the target has none. It is available in both
+modes:
 
 ```json
 { "tool": "browser_open", "arguments": { "url": "https://example.com" } }
 ```
 
-`tool_search` also accepts `{"action":"status"}`, which lists every deferred
-family with its member names. A family whose id is its only member's name
-appears once. The listing is browse-only by default, so dispatching an unseen
-name still needs one exact-name search; deployments that prefer immediate
-access can set `statusGrantsDiscovery: true`. Results are append-only
-conversation content and never add native definitions to the top-level
-request.
+### Direct calls
+
+The default `mode: [stable-proxy, native-call]` enables direct calls and keeps
+`tool_dispatch`. The system
+prompt lists deferred tool names without loading their schemas. The plugin
+applies its bundled host patch automatically if the admission API is missing,
+then requires a DSH restart. The model calls a search-loaded full match
+directly on the next step or dispatches it; the top-level tool list stays
+unchanged, the system prompt stays cache-stable, and no provider deferred-tool
+protocol is needed. Name-only family siblings
+still need an exact-name search before a direct call, but discovery already makes
+them dispatchable. Disabled tools stay rejected, and
+Skill-bound tools are callable through their Skill contract. Same-step discovery
+and a direct call are not supported. See
+[configuration](./docs/configuration.md#direct-calls) for the host requirement
+and incompatible options.
+
+This is not DSH's native `tool-addition` protocol. It is a possession-style
+(夺舍) execution admission: the model never receives a new top-level tool
+declaration, but the host admits an already loaded name. Native `tool-addition`
+changes the effective tool set and lets DSH append a `tool-addition` record to
+a developer message. Set `mode: [stable-proxy]` for the dispatcher-only fallback.
+
+| | `mode: [stable-proxy, native-call]` (default) | DSH native `tool-addition` |
+| --- | --- | --- |
+| Request tool declarations | Unchanged | Follow the effective tool set |
+| System prompt | Lists deferred tool names; definitions stay out of the request | The protocol changes declarations instead of injecting a name list |
+| Activation | `tool_search` returns the schema; the host admits the loaded name | DSH appends `tool-addition`; a supporting provider activates the declared tool through `deferLoading` |
+| Execution | The tool is undeclared; the host admits it | The tool is declared and executes normally |
+| Host patch | Needed (`ToolsService.setInjected`) | Not needed |
+| Stable prefix | Top-level tools and system text stay byte-identical | Declarations change; cache behavior depends on provider `toolUpdate` support |
 
 ## Measure it
 
@@ -149,7 +224,7 @@ that benchmark, over 100 comparable turns in the same local profile:
 | Cache-read tokens | 3,133,428 | 663,687 | −79% |
 | Mean latency | 45.2 s | 20.9 s | −54% |
 
-Catalog browsing and missing-name probes add uncached input because discovery
+Family expansions and missing-name probes add uncached input because discovery
 results land in history. The combined token volume is not a vendor bill, and
 `omittedDefinitionTokens` is an estimate, not a net saving. Re-measure on your
 own profile with `pnpm run cache-report <session-id>`; it reads a real session
@@ -163,7 +238,7 @@ The default row ships in the bundle patch, and any profile
 ```yaml
 - id: dsh-progressive-tools
   config:
-    mode: stable-proxy
+    mode: [stable-proxy, native-call]
     maxResults: 2
     requireDiscovery: true
     alwaysVisible:
@@ -193,7 +268,8 @@ profile's configuration editor:
 
 - **Enabled**: the definition is in every request and the tool is called directly.
 - **Deferred**: the tool moves to the deferred catalog, where `tool_search`
-  finds it and `tool_dispatch` calls it.
+  finds it and the next step can call it directly or dispatch it through
+  `tool_dispatch`; in `mode: [stable-proxy]`, `tool_dispatch` is the only route.
 - **Disabled**: the tool leaves every model-facing path.
 
 A search field above the sections filters and ranks every tool with the same
@@ -207,7 +283,7 @@ the disabled subsection; its toggles collapse independently, and the card and
 its subgroups start collapsed. `tool_search` and plugin transport tools are
 fixed; tools registered in a live agent's scope are locked, and the page
 describes both kinds. Disabling removes a name from the direct surface, the
-deferred catalog, Code Mode bindings, guidance, and the capability summary; it
+deferred catalog, Code Mode bindings, guidance, and the deferred name list; it
 is model reachability, not uninstallation or an authorization boundary. For
 full save, autoload, wildcard, and ignored-entry rules, see
 [configuration](./docs/configuration.md#tool-states-and-plugin-page).
@@ -236,12 +312,14 @@ for reserved-name and search behavior.
 
 ## Security model
 
-- Stable mode narrows the agent-scoped tool view with `tools.restrict()`; the
+- The frozen surface narrows the agent-scoped tool view with `tools.restrict()`; the
   registry still holds every tool definition.
-- A monotonic routing guard denies direct calls to hidden names and admits only
-  dispatcher-owned nested calls. `tool_dispatch` re-enters the real tool's
-  pipeline with the original agent, signal, root call identity, and tool name,
-  so approval, validation, timeout, and sandbox policy still apply.
+- A monotonic routing guard denies direct calls to hidden names. Direct-call
+  mode admits only a search-loaded or Skill-bound name through the host's
+  per-agent admission set; the dispatcher available in every mode set admits only
+  dispatcher-owned nested calls. `tool_dispatch` re-enters the real
+  tool's pipeline with the original agent, signal, root call identity, and tool
+  name, so approval, validation, timeout, and sandbox policy still apply.
 - Disabled tools and session choices are model reachability settings, not
   authorization boundaries. Schemas or search results already in conversation
   history cannot be erased.

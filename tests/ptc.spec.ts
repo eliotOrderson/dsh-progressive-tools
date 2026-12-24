@@ -47,6 +47,7 @@ describe('PTC root registry', () => {
       execute: async args => `opened:${args.url}`,
     }))
     const plugin = await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
     const session = createTestSession(SessionId('ptc-root-guard'))
@@ -86,6 +87,7 @@ describe('PTC SDK rendering', () => {
       execute: async args => `opened:${args.url}`,
     }))
     const plugin = await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
     const session = createTestSession(SessionId('sdk-format'))

@@ -1,6 +1,6 @@
 export const zh = {
   title: '工具',
-  description: '每个工具有三种状态：已启用直接出现在工具面；按需状态进入按需目录，由模型用 tool_search 发现、经 tool_dispatch 调用；已禁用则模型完全看不到、搜不到、也调不到。保存会写入 profile 配置并立即生效，无需重启插件。',
+  description: '每个工具有三种状态：已启用直接出现在工具面；按需状态进入按需目录，由模型用 tool_search 发现，可直接调用或经 tool_dispatch 调用。默认模式集合同时启用 native-call 和 stable-proxy；仅启用 stable-proxy 时，tool_dispatch 是仅分发回退。已禁用则模型完全看不到、搜不到、也调不到。保存会写入 profile 配置并立即生效，无需重启插件。',
   enabled: '已启用（{count}）',
   pending: '按需目录（{count}）',
   disabled: '已禁用（{count}）',

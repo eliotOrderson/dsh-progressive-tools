@@ -11,9 +11,9 @@ import type {
   ToolGroupConfig,
 } from '../types/index.js'
 import {
-  DEFAULT_ACTIVATION_GROUP_LIMIT,
   DEFAULT_ALWAYS_VISIBLE,
   DEFAULT_AUTOLOAD_MAX_TOOLS,
+  DEFAULT_AUTO_PATCH_HOST,
   DEFAULT_CAPABILITY_SUMMARY_CHARACTERS,
   DEFAULT_CHARACTERS_PER_TOKEN,
   DEFAULT_DEFER_TOOL_GUIDANCE,
@@ -22,26 +22,24 @@ import {
   DEFAULT_FAMILY_DISCOVERY,
   DEFAULT_GROUPS,
   DEFAULT_LEGACY_RESULTS,
-  DEFAULT_MAX_ACTIVE_GROUPS,
-  DEFAULT_MAX_ACTIVE_TOOL_TOKENS,
   DEFAULT_MAX_RESULT_CHARACTERS,
   DEFAULT_MAX_RESULTS,
-  DEFAULT_MODE,
+  DEFAULT_MODES,
   DEFAULT_PROFILE,
   DEFAULT_REPEAT_DEFINITIONS,
   DEFAULT_REQUIRE_DISCOVERY,
   DEFAULT_RESULT_BUDGET,
   DEFAULT_RESULT_BUDGET_CHARACTERS,
-  DEFAULT_RETENTION_TURNS,
-  DEFAULT_STATUS_GRANTS_DISCOVERY,
   DEFAULT_TOOL_NAME,
 } from './defaults.js'
 
 export type JsonValue = InferValue<{ type: 'json' }>
 
 export interface Config {
-  /** Stable proxy is cache-friendly; dynamic exposes changing native families. */
-  readonly mode?: ProgressiveMode
+  /** Native calls combine direct calls and dispatch; stable-proxy is the dispatcher-only fallback. */
+  readonly mode?: readonly ProgressiveMode[]
+  /** Apply the bundled host patch on load when direct calls need it. */
+  readonly autoPatchHost?: boolean
   /** Registered discovery tool name. */
   readonly toolName?: string
   /** Registered stable dispatcher name. */
@@ -56,20 +54,10 @@ export interface Config {
   readonly skillBindings?: readonly SkillBindingConfig[]
   /** Maximum exact search matches returned to the caller. */
   readonly maxResults?: number
-  /** Highest-ranked families activated by one dynamic-mode search. */
-  readonly activationGroupLimit?: number
-  /** Maximum retained active families in dynamic mode. */
-  readonly maxActiveGroups?: number
-  /** Approximate schema-token budget for active dynamic-mode families. */
-  readonly maxActiveToolTokens?: number
-  /** Dynamic-mode inactivity turns before expiry; zero disables expiry. */
-  readonly retentionTurns?: number
   /** Schema characters represented by one estimated token. */
   readonly charactersPerToken?: number
-  /** Require a successful search or skill binding before proxy dispatch. */
+  /** Require a successful search or skill binding before dispatch. */
   readonly requireDiscovery?: boolean
-  /** Let one status listing make every cataloged name dispatchable. */
-  readonly statusGrantsDiscovery?: boolean
   /** Remove exact hidden tool guidance sections from the stable prompt. */
   readonly deferToolGuidance?: boolean
   /** Restore v2 search values and the v1 dispatch envelope that repeats content. */
@@ -82,7 +70,7 @@ export interface Config {
   readonly repeatDefinitions?: RepeatDefinitions
   /** Character budget for the frozen capability summary. */
   readonly capabilitySummaryCharacters?: number
-  /** Budget model-visible direct dispatch text. Off until a measured deployment enables it. */
+  /** Budget model-visible dispatch text. Off until a measured deployment enables it. */
   readonly resultBudget?: boolean
   readonly resultBudgetCharacters?: number
   /** family keeps sibling discovery; matched discovers only returned schemas. */
@@ -107,8 +95,11 @@ const skillBindingSchema = z.object({
   groups: z.array(z.string()).required(),
 })
 
+const modeSchema = z.union([z.const('stable-proxy'), z.const('native-call')])
+
 export const Config = z.object({
-  mode: z.string().default(DEFAULT_MODE),
+  mode: z.array(modeSchema).default([...DEFAULT_MODES]),
+  autoPatchHost: z.boolean().default(DEFAULT_AUTO_PATCH_HOST),
   toolName: z.string().default(DEFAULT_TOOL_NAME),
   dispatchToolName: z.string().default(DEFAULT_DISPATCH_TOOL_NAME),
   // Volatile: the management page edits it while the plugin keeps running.
@@ -124,13 +115,8 @@ export const Config = z.object({
   }))),
   skillBindings: z.array(skillBindingSchema).default([]),
   maxResults: z.number().default(DEFAULT_MAX_RESULTS),
-  activationGroupLimit: z.number().default(DEFAULT_ACTIVATION_GROUP_LIMIT),
-  maxActiveGroups: z.number().default(DEFAULT_MAX_ACTIVE_GROUPS),
-  maxActiveToolTokens: z.number().default(DEFAULT_MAX_ACTIVE_TOOL_TOKENS),
-  retentionTurns: z.number().default(DEFAULT_RETENTION_TURNS),
   charactersPerToken: z.number().default(DEFAULT_CHARACTERS_PER_TOKEN),
   requireDiscovery: z.boolean().default(DEFAULT_REQUIRE_DISCOVERY),
-  statusGrantsDiscovery: z.boolean().default(DEFAULT_STATUS_GRANTS_DISCOVERY),
   deferToolGuidance: z.boolean().default(DEFAULT_DEFER_TOOL_GUIDANCE),
   legacyResults: z.boolean().default(DEFAULT_LEGACY_RESULTS),
   maxResultCharacters: z.number().default(DEFAULT_MAX_RESULT_CHARACTERS),

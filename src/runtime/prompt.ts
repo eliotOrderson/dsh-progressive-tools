@@ -130,8 +130,47 @@ export function capabilitySummary(catalog: ToolCatalog, maxCharacters: number): 
   return '…'
 }
 
+/**
+ * The native-call deferred name list. Names are the cheap routing inventory;
+ * full definitions stay on demand. Truncation keeps whole names and reports
+ * how many were hidden.
+ */
+export function deferredToolsSection(
+  catalog: ToolCatalog,
+  maxCharacters: number,
+  toolName: string,
+): string {
+  const names = [...catalog.tools.keys()].sort((left, right) => left.localeCompare(right))
+  if (names.length === 0) return ''
+  const header = `The following deferred tools are available via ${toolName}. Their schemas are NOT loaded. Use ${toolName} with the tool's exact name to load its schema before calling it. The tools are:`
+  const footer = 'When the step in front of you is one that an entry in this list is made for, and that tool is not loaded yet, load it as your next step. That holds even if you could do the step another way, with a general tool or in a plain-text reply. Loading runs nothing: it brings the tool\'s definition into the conversation, and you choose how to do the step once you have read it.'
+  const full = [header, ...names].join('\n')
+  if (full.length <= maxCharacters) return [full, '', footer].join('\n')
+
+  for (let kept = names.length - 1; kept >= 0; kept -= 1) {
+    const omitted = names.length - kept
+    const note = `This list is shortened to save room: ${omitted} deferred tools are not shown. This list does not show all that you can do.`
+    const candidate = [header, ...names.slice(0, kept), note].join('\n')
+    if (candidate.length <= maxCharacters) return [candidate, '', footer].join('\n')
+  }
+  return '…'
+}
+
 /** The discovery paragraph registered on the stable surface. */
 export function discoverySectionText(config: ResolvedConfig): string {
   const skillFamilies = config.skillBindings.map(binding => `${binding.skill}: ${binding.groups.join(', ')}`).join('; ')
-  return `Only the common tools are listed initially. Inspect the deferred catalog before answering or acting when a request is unclear or names a resource no visible tool covers: use ${config.toolName} with the request's own nouns, then ${config.dispatchToolName}. Search before guessing, before answering that you lack the capability, and before asking the user to install or enable a tool. Search before declaring a needed capability class unavailable. ${config.familyDiscovery === 'family' ? 'One search also exposes the whole family: dispatch a listed sibling directly; if its schema is absent, search its exact name first. ' : ''}Names mentioned in this prompt, a Skill, or an error message must still be discovered before dispatch; do not search a name you invented just to confirm it exists. Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`
+  const direct = config.mode.includes('native-call')
+  const callPath = direct
+    ? `When a search returns a full definition, call that tool directly on the next step; if a direct call is unavailable, dispatch the same exact name and arguments with ${config.dispatchToolName}. Do not probe or substitute bash or another general tool.`
+    : `Dispatch the exact match with ${config.dispatchToolName}. Do not probe or substitute bash or another general tool.`
+  const discovery = config.requireDiscovery
+    ? `Names from the deferred list, a Skill, or an error message must still be discovered before calling or dispatching; do not search a name you invented just to confirm it exists.`
+    : direct
+      ? `A direct call still requires a loaded definition; ${config.dispatchToolName} may target a cataloged name without prior discovery. Do not search a name you invented just to confirm it exists.`
+      : `${config.dispatchToolName} may target a cataloged name without prior discovery. Do not search a name you invented just to confirm it exists.`
+  return `Only the common tools are callable initially. Deferred tools are listed by name below; a missing entry is not proof that a capability is unavailable.
+
+Use ${config.toolName} when the request names an unfamiliar resource or needs a capability outside the visible tools. Use the deferred tool's exact name when the list names it; otherwise use task-oriented keywords from the request. A search result loads definitions into the conversation; it does not run the target tool. ${callPath} Search before guessing, before saying a capability is missing or must be installed, and before declaring a capability class unavailable. ${discovery}
+
+Skill bindings supply the call contract for their families${skillFamilies === '' ? ' (none configured)' : `: ${skillFamilies}`}.`
 }

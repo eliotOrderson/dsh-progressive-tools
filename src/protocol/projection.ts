@@ -1,4 +1,4 @@
-import type { DeferredToolMatch } from '../types/index.js'
+import type { DeferredToolMatch, ProgressiveMode } from '../types/index.js'
 
 export const SEARCH_PROTOCOL_V3 = 'dsh-progressive-tools/v3' as const
 export const DISPATCH_PROTOCOL_V2 = 'dsh-progressive-tools/dispatch-v2' as const
@@ -36,12 +36,13 @@ export interface SearchBudgetView {
 
 export interface SearchResultV3 {
   readonly protocol: typeof SEARCH_PROTOCOL_V3
-  readonly mode: 'stable-proxy'
-  readonly action: 'search' | 'status'
+  readonly mode: readonly ProgressiveMode[]
+  readonly action: 'search'
   readonly query: string
   readonly matches: readonly SearchMatchView[]
   readonly families: readonly FamilyView[]
-  readonly groups?: readonly { id: string; description: string; tools: readonly string[] }[]
+  /** Cumulative names whose full schema was loaded by search and can be called directly. */
+  readonly directCallableTools?: readonly string[]
   readonly instruction: string
   readonly budget?: SearchBudgetView
 }
@@ -90,15 +91,16 @@ export function projectSearch(input: {
   readonly ranked: readonly DeferredToolMatch[]
   readonly guidance: ReadonlyMap<string, string>
   readonly seenDefinitions: ReadonlySet<string>
-  readonly reload: boolean
+  readonly forceFull: boolean
+  readonly showFamily: boolean
   readonly repeatDefinitions: 'compact' | 'full'
   readonly maxResultCharacters: number
   readonly familyDiscovery: 'family' | 'matched'
   readonly skillGranted: ReadonlySet<string>
   readonly dispatchToolName: string
-  readonly searchToolName: string
+  readonly mode: readonly ProgressiveMode[]
   readonly markerSalt?: string
-}): { result: SearchResultV3; discoveredNames: readonly string[] } {
+}): { result: SearchResultV3; discoveredNames: readonly string[]; loadedNames: readonly string[] } {
   const selected: DeferredToolMatch[] = []
   let omitted = 0
   let singleDefinitionExceedsBudget = false
@@ -108,7 +110,7 @@ export function projectSearch(input: {
     const guidance = input.guidance.get(match.name) ?? ''
     const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance, input.markerSalt)
     const visible = input.repeatDefinitions === 'compact'
-      && !input.reload
+      && !input.forceFull
       && input.seenDefinitions.has(fullDefinitionId(match.name, fingerprint))
     const view = visible
       ? { name: match.name, group: match.group, definition: `repeat:${match.name}@${fingerprint}`, loaded: 'repeat' as const }
@@ -122,7 +124,7 @@ export function projectSearch(input: {
           ...(guidance === '' ? {} : { guidance }),
         }
     const family = familyFor(match, input, seenGroups)
-    const size = matchCharacters(view, family)
+    const size = matchCharacters(view, input.showFamily ? family : undefined)
     const over = used + size > input.maxResultCharacters
     if (index === 0 && over) singleDefinitionExceedsBudget = true
     if (index > 0 && over) {
@@ -137,7 +139,7 @@ export function projectSearch(input: {
     const guidance = input.guidance.get(match.name) ?? ''
     const fingerprint = definitionFingerprint(match.name, match.description, match.parameters, guidance, input.markerSalt)
     const visible = input.repeatDefinitions === 'compact'
-      && !input.reload
+      && !input.forceFull
       && input.seenDefinitions.has(fullDefinitionId(match.name, fingerprint))
     if (visible) {
       return {
@@ -169,24 +171,21 @@ export function projectSearch(input: {
   const budget = omitted > 0 || singleDefinitionExceedsBudget
     ? { exceeded: true, omitted, singleDefinitionExceedsBudget }
     : undefined
-  const loadHint = singleDefinitionExceedsBudget
-    ? ` This definition exceeds maxResultCharacters and is still returned so the tool remains discoverable. Call ${input.dispatchToolName} with this exact name.`
-    : ''
-  const omittedHint = omitted > 0
-    ? ` ${omitted} further match(es) were omitted for the result budget; search a more specific query to load them.`
-    : ''
   return {
     discoveredNames: [...discovered].sort(),
+    loadedNames: [...new Set(selected.map(match => match.name))].sort(),
     result: {
       protocol: SEARCH_PROTOCOL_V3,
-      mode: 'stable-proxy',
+      mode: input.mode,
       action: 'search',
       query: input.query,
       matches,
       families,
       instruction: matches.length === 0
         ? `No deferred tool matched ${JSON.stringify(input.query)}. Do not invent a call.`
-        : `Call ${input.dispatchToolName} with an exact name from families. schema means parameters are in this result; name-only means the sibling is dispatchable but its parameters are not loaded; skill means a bound Skill supplies the call contract. Search ${input.searchToolName} with reload true to force a full definition.${loadHint}${omittedHint}`,
+        : input.mode.includes('native-call')
+          ? `Call a loaded exact match directly, or dispatch an exact name with ${input.dispatchToolName}.`
+          : `Dispatch an exact name with ${input.dispatchToolName}.`,
       ...(budget === undefined ? {} : { budget }),
     },
   }

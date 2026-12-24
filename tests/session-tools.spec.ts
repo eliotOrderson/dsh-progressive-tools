@@ -505,8 +505,8 @@ describe('session tool policy across configurations', () => {
     expect(a).toContain('read')
   })
 
-  it('applies the same session policy in dynamic mode', async () => {
-    const { ctx, remote, agentA, agentB } = await setupRuntime({ mode: 'dynamic' })
+  it('applies the same session policy in stable-proxy mode', async () => {
+    const { ctx, remote, agentA, agentB } = await setupRuntime({ mode: ['stable-proxy'] })
     await remote.setSessionTool(agentA.id, 'read', 'pending')
     await remote.setSessionTool(agentA.id, 'web', 'enabled')
     await remote.setSessionTool(agentA.id, 'browser_click', 'disabled')

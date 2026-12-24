@@ -1,24 +1,19 @@
 /**
- * Tool registrations for both modes plus the stable-surface guard. Registration
- * happens once on install; every callback reads the live runtime config.
+ * Tool registrations for the stable surface. Registration happens once on
+ * install; every callback reads the live runtime config.
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { renderSearchText } from '../render/search-text.js'
-import { legacyStateMeta, legacySearchResultSchema, proxyContent, proxyResultSchema } from '../protocol/results.js'
-import type { SearchResultValue } from '../types/index.js'
+import { proxyContent, proxyResultSchema } from '../protocol/results.js'
 import { dispatchIsConcurrencySafe, dispatchedName, executeDispatch, finalizeDispatchContent } from './dispatch.js'
 import { readStoredResult } from './result-budget.js'
-import { executeLegacySearch, executeSearch, searchPresentationMeta } from './search-result.js'
+import { executeSearch, searchPresentationMeta } from './search-result.js'
 import { prepareStableState } from './restriction.js'
 import type { Runtime } from './install.js'
 
 export function registerTools(runtime: Runtime): void {
-  if (runtime.config.mode === 'stable-proxy') {
-    registerStableTools(runtime)
-    return
-  }
-  registerDynamicTools(runtime)
+  registerStableTools(runtime)
 }
 
 function registerStableTools(runtime: Runtime): void {
@@ -26,24 +21,20 @@ function registerStableTools(runtime: Runtime): void {
   const config = runtime.config
   ctx.tools.register(defineTool({
     name: config.toolName,
-    description: `Inspect the deferred catalog before answering or acting when a request is unclear, uses an unfamiliar term, or names a system, service, device, host, account, repository, database, app, or other resource that no visible tool covers; when unsure whether a capability exists, search for it first. Use the request's own nouns, then dispatch the exact match with ${config.dispatchToolName}. Do not search merely to confirm a guessed name.`,
+    description: 'Load deferred tool definitions by exact name, or search by capability keywords when the name is unknown.',
     parameters: {
       query: {
         type: 'string',
-        description: "Task-oriented query built from the request's own nouns (any language). Include the object, action, or service involved. If nothing matches, retry once with a short English equivalent.",
+        required: true,
+        description: "A deferred tool's exact name when the list names it; otherwise task-oriented capability keywords from the request (any language). Include the object, action, or service involved. If nothing matches, retry once with a short English equivalent.",
       },
-      action: {
-        type: 'string',
-        enum: ['search', 'status'],
-        description: `Search definitions, or use status to list every deferred family and its member names. Defaults to search.${config.statusGrantsDiscovery ? ' Status also makes every listed name dispatchable.' : ' Browsing does not grant dispatch; search a listed name to load it.'}`,
-      },
-      max_results: {
-        type: 'integer',
-        description: `Maximum exact tool definitions to return; values are clamped between 1 and ${config.maxResults}.`,
-      },
-      reload: {
+      tool_schema: {
         type: 'boolean',
-        description: 'Return full parameter schemas even when the same definition is already in the conversation.',
+        description: 'Include parameter descriptions and force a full definition even if the same definition is already in the conversation. Defaults to false.',
+      },
+      family: {
+        type: 'boolean',
+        description: 'Show family members for each match. Discovery still makes those siblings dispatchable when hidden. Defaults to false.',
       },
     },
     output: {
@@ -57,7 +48,14 @@ function registerStableTools(runtime: Runtime): void {
           delete rendered.resume
           return [{ type: 'text', text: JSON.stringify(rendered) }]
         }
-        return [{ type: 'text', text: renderSearchText(value, { full: args.reload === true }) }]
+        return [{
+          type: 'text',
+          text: renderSearchText(value, {
+            parameterDescriptions: args.tool_schema === true,
+            family: args.family === true,
+            dispatchToolName: runtime.config.dispatchToolName,
+          }),
+        }]
       },
       presentationMeta: (_args, value) => searchPresentationMeta(runtime, value),
     },
@@ -67,7 +65,7 @@ function registerStableTools(runtime: Runtime): void {
 
   ctx.tools.register(defineTool({
     name: config.dispatchToolName,
-    description: `Execute one deferred tool after ${config.toolName} discovery exposed its name: an exact match, a family member, a Skill binding, or a status listing that grants dispatch. The target name goes in the top-level "tool" field and the target's parameters go in "arguments", for example {"tool":"example_tool","arguments":{"key":"value"}}. Omit "arguments" when the target takes no parameters. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
+    description: `Execute one deferred tool after ${config.toolName} discovery exposed its name: an exact match, a family member, or a Skill binding.${config.mode.includes('native-call') ? ` A schema-loaded tool may instead be called directly on the next step; this dispatcher remains available as the explicit fallback.` : ''} The target name goes in the top-level "tool" field and the target's parameters go in "arguments", for example {"tool":"example_tool","arguments":{"key":"value"}}. Omit "arguments" when the target takes no parameters. A program receives { protocol, tool, value }; value is the target canonical value and does not repeat rendered content.`,
     parameters: {
       tool: {
         type: 'string',
@@ -138,37 +136,13 @@ function registerStableTools(runtime: Runtime): void {
       return undefined
     }
     if (execution.name === 'run_code' || state.stableNames?.has(execution.name)) return undefined
-    if (!state.progressive.catalog.tools.has(execution.name)) return undefined
-    return `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} and ${runtime.config.dispatchToolName}`
+    if (runtime.config.mode.includes('native-call')
+      && (state.directCallable.has(execution.name) || state.skillGranted.has(execution.name))) {
+      return undefined
+    }
+    if (!state.catalog.tools.has(execution.name)) return undefined
+    return runtime.config.mode.includes('native-call')
+      ? `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} to load its definition, then call it directly or dispatch it with ${runtime.config.dispatchToolName}`
+      : `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} and ${runtime.config.dispatchToolName}`
   })
-}
-
-function registerDynamicTools(runtime: Runtime): void {
-  const ctx = runtime.ctx
-  const config = runtime.config
-  ctx.tools.register(defineTool({
-    name: config.toolName,
-    description: 'Search the hidden tool catalog and activate only the relevant tool families. Use status to inspect active families or reset to release them.',
-    parameters: {
-      query: {
-        type: 'string',
-        description: 'Capability to find. Required for search; use task-oriented words.',
-      },
-      action: {
-        type: 'string',
-        enum: ['search', 'status', 'reset'],
-        description: 'Search activates matching families; status inspects; reset releases them.',
-      },
-      max_results: {
-        type: 'integer',
-        description: `Maximum matches to return; values are clamped between 1 and ${config.maxResults}.`,
-      },
-    },
-    output: {
-      schema: legacySearchResultSchema,
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-      presentationMeta: (_args, value) => legacyStateMeta(value as unknown as SearchResultValue),
-    },
-    execute: (args, exec) => executeLegacySearch(runtime, args, exec),
-  }))
 }

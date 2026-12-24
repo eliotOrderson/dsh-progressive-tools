@@ -3,61 +3,59 @@
  * cleanup effect. Every handler reads the live runtime config and state.
  */
 
-import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { discoveredFromSearchValue, isRecord, statusFromSearchValue } from '../protocol/events.js'
-import { legacyResultFromExecution } from '../protocol/results.js'
-import { ensureState, latestTurn } from './agent-state.js'
-import { capabilitySummary, deferredToolForSection, discoverySectionText, shapeSdkSection } from './prompt.js'
-import { restoreSnapshot, touchTool } from './progressive.js'
+import {
+  directCallableFromSearchValue,
+  discoveredFromSearchValue,
+  isRecord,
+} from '../protocol/events.js'
+import { ensureState } from './agent-state.js'
+import {
+  capabilitySummary,
+  deferredToolForSection,
+  deferredToolsSection,
+  discoverySectionText,
+  shapeSdkSection,
+} from './prompt.js'
 import { budgetDispatchContent, dropAgentResults, dropAllResults } from './result-budget.js'
 import {
+  clearInjected,
   disposeRestriction,
-  installDynamicRestriction,
-  prepareDynamicState,
   prepareStableState,
+  syncInjected,
 } from './restriction.js'
 import type { Runtime } from './install.js'
 
 export function registerEvents(runtime: Runtime): void {
   const ctx = runtime.ctx
-  if (runtime.config.mode === 'stable-proxy') {
-    ctx.systemPrompt.section({
-      name: 'dsh-progressive-tools:discovery',
-      order: 140,
-      text: discoverySectionText(runtime.config),
-    })
-  }
+  ctx.systemPrompt.section({
+    name: 'dsh-progressive-tools:discovery',
+    order: 140,
+    text: discoverySectionText(runtime.config),
+  })
 
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const resolved = await next()
     const agent = context.agent
     if (agent === undefined) return resolved
-    const stable = runtime.config.mode === 'stable-proxy'
-    const state = stable
-      ? prepareStableState(runtime, agent)
-      : prepareDynamicState(runtime, agent, latestTurn(agent))
+    const state = prepareStableState(runtime, agent)
     if (state.ptcRoot) {
       return {
         ...resolved,
         sections: resolved.sections.filter(section => section.name !== 'dsh-progressive-tools:discovery'),
       }
     }
-    const visibleNames = stable
-      ? new Set([...state.stableNames ?? [], 'run_code'])
-      : new Set(agent.ctx.tools.getAll(agent).map(definition => definition.name))
+    const visibleNames = new Set([...state.stableNames ?? [], 'run_code'])
     // Fixed and agent-scope names cannot be hidden, so their guidance stays.
     const disabledNames = state.disabledNames
-    const deferredNames = stable
-      ? new Set([...state.progressive.catalog.tools.keys(), ...disabledNames])
-      : new Set<string>()
+    const deferredNames = new Set([...state.catalog.tools.keys(), ...disabledNames])
     const guidance = new Map<string, string>()
     const sections = []
     for (const section of resolved.sections) {
-      const hidden = deferredToolForSection(section.name, stable ? deferredNames : disabledNames)
+      const hidden = deferredToolForSection(section.name, deferredNames)
       // A disabled tool must not leave guidance in the prompt even when the
       // deployment asked to keep deferred guidance visible.
       if (hidden !== undefined && disabledNames.has(hidden)) continue
-      const guided = stable && runtime.config.deferToolGuidance ? hidden : undefined
+      const guided = runtime.config.deferToolGuidance ? hidden : undefined
       if (guided !== undefined) {
         const previous = guidance.get(guided)
         guidance.set(guided, previous === undefined ? section.text : `${previous}\n\n${section.text}`)
@@ -67,12 +65,12 @@ export function registerEvents(runtime: Runtime): void {
         ? { ...section, text: shapeSdkSection(state, visibleNames, section.text) }
         : section)
     }
-    if (stable) {
-      state.guidance.clear()
-      for (const [name, text] of guidance) state.guidance.set(name, text)
+    state.guidance.clear()
+    for (const [name, text] of guidance) state.guidance.set(name, text)
+    if (!runtime.config.mode.includes('native-call')) {
       if (state.capabilityText === undefined) {
         state.capabilityText = capabilitySummary(
-          state.progressive.catalog,
+          state.catalog,
           runtime.config.capabilitySummaryCharacters,
         )
       }
@@ -81,6 +79,19 @@ export function registerEvents(runtime: Runtime): void {
         order: 141,
         text: state.capabilityText,
       })
+    } else {
+      const text = deferredToolsSection(
+        state.catalog,
+        runtime.config.capabilitySummaryCharacters,
+        runtime.config.toolName,
+      )
+      if (text !== '') {
+        sections.push({
+          name: 'dsh-progressive-tools:deferred-tools',
+          order: 141,
+          text,
+        })
+      }
     }
     return {
       ...resolved,
@@ -89,25 +100,18 @@ export function registerEvents(runtime: Runtime): void {
   }, { prepend: true })
 
   ctx.on('agent/created', ({ agent }) => {
-    if (runtime.config.mode === 'stable-proxy') prepareStableState(runtime, agent)
-    else prepareDynamicState(runtime, agent, latestTurn(agent))
+    prepareStableState(runtime, agent)
   }, { prepend: true })
 
-  ctx.on('agent/inbox/claimed', ({ agent, turn }) => {
+  ctx.on('agent/inbox/claimed', ({ agent }) => {
     // Preparing before assembly keeps a live `alwaysVisible` change ahead of the
     // tool snapshot this turn starts with.
-    if (runtime.config.mode === 'stable-proxy') prepareStableState(runtime, agent)
-    else prepareDynamicState(runtime, agent, turn)
-  }, { prepend: true })
-
-  ctx.on('agent/pre-step', async ({ agent, turn }, next): Promise<PreStepDecision> => {
-    if (runtime.config.mode === 'dynamic') prepareDynamicState(runtime, agent, turn)
-    return next()
+    prepareStableState(runtime, agent)
   }, { prepend: true })
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
-    if (!runtime.config.resultBudget || runtime.config.mode !== 'stable-proxy') return decision
+    if (!runtime.config.resultBudget) return decision
     if (exec.name !== 'run_code' || exec.parent !== undefined || exec.agent === undefined) return decision
     if (result.isError || decision.kind !== 'accept' || Object.hasOwn(decision, 'value')) return decision
     const content = decision.content ?? result.content
@@ -137,22 +141,18 @@ export function registerEvents(runtime: Runtime): void {
     const state = ensureState(runtime, agent)
     if (state.ptcRoot) return
     if (exec.name === runtime.config.toolName) {
-      if (runtime.config.mode === 'stable-proxy') {
-        for (const name of discoveredFromSearchValue(result.value) ?? []) state.discovered.add(name)
-        if (statusFromSearchValue(result.value)) state.catalogListed = true
-      } else {
-        const value = legacyResultFromExecution(result)
-        if (value !== undefined) restoreSnapshot(state.progressive, value.state)
-        if (!state.catalogDirty) installDynamicRestriction(runtime, state)
-      }
+      for (const name of discoveredFromSearchValue(result.value) ?? []) state.discovered.add(name)
+      for (const name of directCallableFromSearchValue(result.meta)
+        ?? directCallableFromSearchValue(result.value)
+        ?? []) state.directCallable.add(name)
+      syncInjected(runtime, state)
       return
     }
     if (exec.name === 'skill') {
-      runtime.applySkillBinding(state, exec.arguments, state.progressive.currentTurn)
-      if (runtime.config.mode === 'dynamic' && !state.catalogDirty) installDynamicRestriction(runtime, state)
+      runtime.applySkillBinding(state, exec.arguments)
+      syncInjected(runtime, state)
       return
     }
-    if (runtime.config.mode === 'dynamic') touchTool(state.progressive, exec.name, state.progressive.currentTurn)
   })
 
   ctx.on('tools/change', () => {
@@ -164,13 +164,17 @@ export function registerEvents(runtime: Runtime): void {
     const state = runtime.states.get(agent)
     if (state === undefined) return
     disposeRestriction(runtime, state)
+    clearInjected(state)
     dropAgentResults(String(agent.id))
     runtime.states.delete(agent)
     runtime.liveStates.delete(state)
   })
 
   ctx.effect(() => () => {
-    for (const state of runtime.liveStates) disposeRestriction(runtime, state)
+    for (const state of runtime.liveStates) {
+      disposeRestriction(runtime, state)
+      clearInjected(state)
+    }
     runtime.liveStates.clear()
     runtime.authorizedProxyParents.clear()
     runtime.pendingCumulative.clear()

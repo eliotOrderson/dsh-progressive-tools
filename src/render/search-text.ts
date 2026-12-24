@@ -1,67 +1,175 @@
 /**
  * Model-facing rendering for search results. The canonical value stays JSON
  * for programs and resume; the model gets plain text because JSON Schema
- * boilerplate dominates the cost of a multi-match result. Complex parameter
- * trees still include their schema: a flattened signature would hide required
- * nested fields.
+ * boilerplate dominates the cost of a multi-match result. Parameter structure
+ * is always rendered; descriptions are opt-in. Nested parameters are flattened
+ * to path lines so a schema never needs a JSON envelope.
  */
 
 import { isRecord, oneLine, text } from './format.js'
 
 const GUIDANCE_LIMIT = 120
-const GROUP_DESCRIPTION_LIMIT = 120
+const PARAM_DESCRIPTION_LIMIT = 240
 
-function scalarType(type: unknown): boolean {
-  return type === 'string' || type === 'number' || type === 'integer'
-    || type === 'boolean' || type === 'null' || type === 'undefined'
-}
+const SKIPPED_CONSTRAINT_KEYS = new Set([
+  'type',
+  'description',
+  'properties',
+  'required',
+  'items',
+  'enum',
+  'const',
+  'anyOf',
+  'oneOf',
+  'allOf',
+  'additionalProperties',
+  'patternProperties',
+  '$schema',
+  '$id',
+  'title',
+  'examples',
+  'definitions',
+  '$defs',
+])
 
-const FLAT_KEYS = new Set(['type', 'description', 'enum', 'items'])
-
-/**
- * A property whose signature alone is faithful: bare scalars, enums of
- * scalars, and arrays of those. Constraint keywords such as `pattern`,
- * `format`, or `minimum` need the canonical schema line.
- */
-function flatProperty(property: unknown): boolean {
-  if (!isRecord(property)) return false
-  if (Object.keys(property).some(key => !FLAT_KEYS.has(key))) return false
-  if (Array.isArray(property.enum)) return property.enum.every(item => item === null || typeof item !== 'object')
-  if (property.type === 'array') return flatProperty(property.items)
-  return scalarType(property.type)
-}
-
-/** Whether the model needs the canonical schema to call this tool correctly. */
-function schemaRequired(parameters: unknown): boolean {
-  if (!isRecord(parameters)) return true
-  if (parameters.additionalProperties !== undefined && parameters.additionalProperties !== false) return true
-  if (!isRecord(parameters.properties)) return true
-  return Object.values(parameters.properties).some(property => !flatProperty(property))
+interface SchemaRow {
+  readonly path: string
+  readonly schema: Record<string, unknown>
+  readonly required: boolean
+  readonly topLevel: boolean
+  hasChildren: boolean
 }
 
 function schemaType(property: unknown): string {
   if (!isRecord(property)) return 'any'
   if (Array.isArray(property.enum)) return property.enum.map(value => JSON.stringify(value)).join(' | ')
+  if (Object.hasOwn(property, 'const')) return JSON.stringify(property.const)
+  if (Array.isArray(property.oneOf)) return property.oneOf.map(schemaType).join(' | ')
+  if (Array.isArray(property.anyOf)) return property.anyOf.map(schemaType).join(' | ')
+  if (Array.isArray(property.allOf)) return property.allOf.map(schemaType).join(' & ')
   const type = property.type
   if (Array.isArray(type)) return type.filter(item => typeof item === 'string').join(' | ')
   if (type === 'array' && isRecord(property.items)) return `array<${schemaType(property.items)}>`
-  return typeof type === 'string' ? type : 'any'
+  if (type === 'object' && isRecord(property.additionalProperties) && !isRecord(property.properties)) {
+    return `object<string, ${schemaType(property.additionalProperties)}>`
+  }
+  if (typeof type === 'string') return type
+  if (isRecord(property.properties) || property.additionalProperties !== undefined) return 'object'
+  return 'any'
 }
 
 /** `name?: type` list; `?` marks optional, enums render as `"a" | "b"`. */
 function parameterList(parameters: unknown): string {
   if (!isRecord(parameters) || !isRecord(parameters.properties)) return ''
-  const required = new Set(
-    Array.isArray(parameters.required)
-      ? parameters.required.filter(name => typeof name === 'string')
-      : [],
-  )
+  const required = requiredNames(parameters)
   return Object.entries(parameters.properties)
     .map(([name, property]) => `${name}${required.has(name) ? '' : '?'}: ${schemaType(property)}`)
     .join(', ')
 }
 
-function renderMatch(match: unknown, options: { full: boolean }): string[] | undefined {
+function requiredNames(schema: Record<string, unknown>): ReadonlySet<string> {
+  return new Set(
+    Array.isArray(schema.required)
+      ? schema.required.filter(name => typeof name === 'string')
+      : [],
+  )
+}
+
+function constraintSuffix(schema: Record<string, unknown>): string {
+  const parts: string[] = []
+  for (const [key, value] of Object.entries(schema)) {
+    if (SKIPPED_CONSTRAINT_KEYS.has(key) || value === undefined) continue
+    const encoded = JSON.stringify(value)
+    if (encoded === undefined) continue
+    parts.push(`${key}: ${encoded}`)
+  }
+  return parts.length === 0 ? '' : ` [${parts.join('; ')}]`
+}
+
+function appendAdditional(
+  rows: SchemaRow[],
+  schema: Record<string, unknown>,
+  prefix: string,
+  topLevel: boolean,
+): void {
+  const additional = schema.additionalProperties
+  if (additional === true) {
+    rows.push({ path: `${prefix}[*]`, schema: {}, required: true, topLevel, hasChildren: false })
+    return
+  }
+  if (isRecord(additional)) {
+    appendProperty(rows, additional, `${prefix}[*]`, true, topLevel)
+  }
+}
+
+function appendProperty(
+  rows: SchemaRow[],
+  schema: unknown,
+  path: string,
+  required: boolean,
+  topLevel: boolean,
+): void {
+  const normalized: Record<string, unknown> = isRecord(schema)
+    ? schema
+    : schema === false ? { type: 'never' } : {}
+  const row: SchemaRow = { path, schema: normalized, required, topLevel, hasChildren: false }
+  rows.push(row)
+  const before = rows.length
+  if (isRecord(normalized.properties)) {
+    const childrenRequired = requiredNames(normalized)
+    for (const [name, child] of Object.entries(normalized.properties)) {
+      appendProperty(rows, child, `${path}.${name}`, childrenRequired.has(name), false)
+    }
+  }
+  if (normalized.type === 'array' && isRecord(normalized.items)) {
+    const items = normalized.items
+    const hasDescription = typeof items.description === 'string'
+    const nested = isRecord(items.properties)
+      || isRecord(items.additionalProperties)
+      || (items.type === 'array' && isRecord(items.items))
+      || Array.isArray(items.oneOf)
+      || Array.isArray(items.anyOf)
+      || Array.isArray(items.allOf)
+      || constraintSuffix(items) !== ''
+    if (nested || hasDescription) {
+      appendProperty(rows, items, `${path}[]`, true, false)
+    }
+  }
+  appendAdditional(rows, normalized, path, false)
+  row.hasChildren = rows.length > before
+}
+
+function schemaRows(parameters: unknown): SchemaRow[] {
+  const rows: SchemaRow[] = []
+  if (!isRecord(parameters)) return rows
+  const required = requiredNames(parameters)
+  if (isRecord(parameters.properties)) {
+    for (const [name, property] of Object.entries(parameters.properties)) {
+      appendProperty(rows, property, name, required.has(name), true)
+    }
+  }
+  appendAdditional(rows, parameters, '', false)
+  return rows
+}
+
+function shouldRenderRow(row: SchemaRow, descriptions: boolean): boolean {
+  if (descriptions) return true
+  if (!row.topLevel) return true
+  return constraintSuffix(row.schema) !== ''
+}
+
+function renderParameterRows(parameters: unknown, descriptions: boolean): string[] {
+  const rows = schemaRows(parameters).filter(row => shouldRenderRow(row, descriptions))
+  return rows.map(row => {
+    const marker = row.required ? '' : '?'
+    const description = descriptions
+      ? oneLine(row.schema.description, PARAM_DESCRIPTION_LIMIT)
+      : undefined
+    return `  ${row.path}${marker}: ${schemaType(row.schema)}${constraintSuffix(row.schema)}${description === undefined ? '' : ` — ${description}`}`
+  })
+}
+
+function renderMatch(match: unknown, options: { parameterDescriptions: boolean }): string[] | undefined {
   if (!isRecord(match)) return undefined
   const name = text(match.name)
   if (name === undefined) return undefined
@@ -72,10 +180,7 @@ function renderMatch(match: unknown, options: { full: boolean }): string[] | und
   const lines = [loaded ? `${head}  (signature already in history)` : head]
   const guidance = oneLine(match.guidance, GUIDANCE_LIMIT)
   if (guidance !== undefined) lines.push(`  ${guidance}`)
-  if (!loaded && (options.full || schemaRequired(match.parameters))) {
-    const schema = JSON.stringify(match.parameters)
-    if (schema !== undefined) lines.push(`  schema: ${schema}`)
-  }
+  if (!loaded) lines.push(...renderParameterRows(match.parameters, options.parameterDescriptions))
   return lines
 }
 
@@ -95,24 +200,6 @@ function renderFamily(family: unknown, repeats: ReadonlySet<string>): string | u
   return `family ${id}: ${members.join(', ')}`
 }
 
-function renderStatus(value: Record<string, unknown>): string {
-  const groups = Array.isArray(value.groups) ? value.groups.filter(isRecord) : []
-  const total = groups.reduce((sum, group) => sum + (Array.isArray(group.tools) ? group.tools.length : 0), 0)
-  const lines = [`catalog: ${String(total)} tools in ${String(groups.length)} families`]
-  for (const group of groups) {
-    const id = text(group.id) ?? 'unknown'
-    const description = oneLine(group.description, GROUP_DESCRIPTION_LIMIT)
-    const members = Array.isArray(group.tools) ? group.tools.filter(name => typeof name === 'string') : []
-    lines.push(`${id}${description === undefined ? '' : ` — ${description}`}`)
-    // An automatic single-tool family is named after its tool; the family line
-    // already names the member, so repeating it would read as a second tool.
-    if (members.length > 0 && !(members.length === 1 && members[0] === id)) {
-      lines.push(`  ${members.join(', ')}`)
-    }
-  }
-  return lines.join('\n')
-}
-
 function renderBudget(value: Record<string, unknown>, lines: string[]): void {
   const budget = value.budget
   if (!isRecord(budget) || budget.exceeded !== true) return
@@ -125,26 +212,30 @@ function renderBudget(value: Record<string, unknown>, lines: string[]): void {
 }
 
 /**
- * Render one search result for the model: signatures, flattened descriptions,
- * family members, and — when the signature would be misleading — the
- * canonical parameter schema. Bookkeeping fields stay in the value.
+ * Render one search result for the model: signatures, nested parameter paths,
+ * optional parameter descriptions, optional family members, and budget
+ * notices. Bookkeeping fields stay in the value.
  * @param value - the canonical search result value.
- * @param options - `full` forces the canonical schema for every match.
+ * @param options - `parameterDescriptions` includes parameter prose; `family`
+ * includes family members and their marker legend.
  * @returns plain text, one tool per group of lines.
  */
-export function renderSearchText(value: unknown, options: { full?: boolean } = {}): string {
+export function renderSearchText(
+  value: unknown,
+  options: { parameterDescriptions?: boolean; family?: boolean; dispatchToolName?: string } = {},
+): string {
   if (!isRecord(value)) return JSON.stringify(value)
-  if (value.action === 'status') return renderStatus(value)
+  const dispatchToolName = options.dispatchToolName ?? 'tool_dispatch'
   const matches = Array.isArray(value.matches) ? value.matches : []
   const lines: string[] = []
   const repeats = new Set<string>()
   for (const match of matches) {
-    const rendered = renderMatch(match, { full: options.full === true })
+    const rendered = renderMatch(match, { parameterDescriptions: options.parameterDescriptions === true })
     if (rendered === undefined) continue
     lines.push(...rendered)
     if (isRecord(match) && match.loaded === 'repeat' && typeof match.name === 'string') repeats.add(match.name)
   }
-  const families = Array.isArray(value.families) ? value.families : []
+  const families = options.family === true && Array.isArray(value.families) ? value.families : []
   const renderedFamilies = families.flatMap(family => {
     const rendered = renderFamily(family, repeats)
     return rendered === undefined ? [] : [rendered]
@@ -152,7 +243,9 @@ export function renderSearchText(value: unknown, options: { full?: boolean } = {
   if (renderedFamilies.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(...renderedFamilies)
-    lines.push('(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = dispatchable, definition not in this result — search the exact name)')
+    lines.push(Array.isArray(value.directCallableTools)
+      ? `(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = definition not loaded — search the exact name to load it, or dispatch it with ${dispatchToolName})`
+      : '(* = schema in this result; ! = already in history; ~ = Skill contract; unmarked = dispatchable, definition not in this result — search the exact name)')
   }
   renderBudget(value, lines)
   if (matches.length === 0) {

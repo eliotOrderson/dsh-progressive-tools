@@ -2,8 +2,7 @@
 
 Configuration is validated when the plugin loads. Invalid modes, names,
 limits, duplicate family IDs, empty patterns, and bindings to unknown families
-fail loudly. Dynamic-only fields are validated in stable mode too, so switching
-modes cannot reveal a latent bad configuration later.
+fail loudly.
 
 ## Layer order
 
@@ -22,33 +21,29 @@ Per-session choices are not a configuration layer; they live in the session log.
 
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `mode` | `stable-proxy` \| `dynamic` | `stable-proxy` | Cache-stable dispatch or changing native family activation. |
+| `mode` | (`stable-proxy` \| `native-call`)[] | `[stable-proxy, native-call]` | Enabled mode set. The default enables both modes at once, reproducing the previous hybrid behavior. `[stable-proxy]` is the dispatcher-only fallback; `[native-call]` enables direct calls. |
+| `autoPatchHost` | boolean | `true` | When `native-call` needs `ToolsService.setInjected` and the running host lacks it, apply the bundled host patch to the running profile's DSH installation and require a restart. Set false to keep the host files untouched and apply the patch manually with `pnpm run patch:host`. |
 | `toolName` | string | `tool_search` | Discovery tool name. |
-| `dispatchToolName` | string | `tool_dispatch` | Stable dispatcher name. Must differ from `toolName`. |
+| `dispatchToolName` | string | `tool_dispatch` | Dispatcher name. Registered in every mode set; must differ from `toolName`. |
 | `alwaysVisible` | string[] | bundle-patch list below | Exact names or `*` patterns kept on the fixed direct surface. |
 | `disabledTools` | string[] | `[]` | Exact names removed from the direct surface, the deferred catalog, and that tool's prompt guidance. Fixed and agent-scope names are ignored. |
-| `groups` | group[] | built-in rules | Ordered search and dynamic activation families; first match wins. |
-| `skillBindings` | binding[] | `[]` | Successful Skill calls that discover or activate named families. |
-| `maxResults` | integer | `2` | Maximum exact definitions returned by stable search, or group matches in dynamic mode. Caller `max_results` outside `1..maxResults` is clamped, not rejected. |
-| `requireDiscovery` | boolean | `true` | Require a search hit, family-wide discovery, or Skill binding before stable dispatch. |
-| `statusGrantsDiscovery` | boolean | `false` | Let one `status` listing make every cataloged name dispatchable. |
+| `groups` | group[] | built-in rules | Ordered search and Skill-binding families; first match wins. |
+| `skillBindings` | binding[] | `[]` | Successful Skill calls that discover named families. |
+| `maxResults` | integer | `2` | Maximum exact definitions returned by search. |
+| `requireDiscovery` | boolean | `true` | Require a search hit, family-wide discovery, or Skill binding before `tool_dispatch`. Direct calls still need a loaded schema or a Skill-binding grant. |
 | `deferToolGuidance` | boolean | `true` | Remove exact hidden `tool:<name>` prompt sections; reattach them when that definition loads. |
-| `activationGroupLimit` | integer | `1` | Dynamic mode: highest-ranked families activated by one search. |
-| `maxActiveGroups` | integer | `3` | Dynamic mode: maximum retained active families. |
-| `maxActiveToolTokens` | integer | `6000` | Dynamic mode: approximate active-schema budget. |
-| `retentionTurns` | integer | `6` | Dynamic mode: inactive turns before expiry; `0` disables expiry. |
 | `charactersPerToken` | integer | `4` | Characters represented by one estimate token. |
-| `legacyResults` | boolean | `false` | Restore the v2 search value and the v1 dispatch envelope that repeats `content`. Output only: the dispatch input is always `{tool, arguments}`. |
+| `legacyResults` | boolean | `false` | `stable-proxy` only: restore the v2 search value and the v1 dispatch envelope that repeats `content`. Output only: the dispatch input is always `{tool, arguments}`. |
 | `maxResultCharacters` | integer | `12000` | Search budget measured on the serialized `{match, family}` value. Schemas are not truncated; one oversized definition is still returned. |
 | `profile` | `default` \| `coding` \| `auto` | `default` | `coding` adds terminal-tool patterns; `auto` only when a matching tool exists at the first assembly. An explicit `alwaysVisible` list that differs from the default wins. |
-| `repeatDefinitions` | `compact` \| `full` | `compact` | Return a short notice when the same definition is still in history. The recorded definition id is salted per agent, so a plugin reload returns full definitions once. `reload: true` forces the schema; a compacted, pruned, or nested result re-sends it. |
-| `capabilitySummaryCharacters` | integer | `4000` | Budget for the frozen capability summary. It lists classes with their member tool names; when over budget it falls back to whole class ids, then drops whole class lines with a count, never splitting a name. |
-| `resultBudget` | boolean | `false` | `stable-proxy` only: budget model-visible direct `tool_dispatch` text, shorten `run_code` model text, and register `tool_result_read`. Program values are not truncated. |
+| `repeatDefinitions` | `compact` \| `full` | `compact` | Return a short notice when the same definition is still in history. The recorded definition id is salted per agent, so a plugin reload returns full definitions once. `tool_schema: true` forces the full definition; a compacted, pruned, or nested result re-sends it. |
+| `capabilitySummaryCharacters` | integer | `4000` | Budget for the frozen capability summary when only `stable-proxy` is enabled and the deferred name list when `native-call` is enabled. The `stable-proxy` summary lists classes with their member tool names; when over budget it falls back to whole class ids, then drops whole class lines with a count, never splitting a name. The `native-call` list keeps complete names and reports how many were omitted when shortened. |
+| `resultBudget` | boolean | `false` | Budget large model-visible `run_code` results, budget `tool_dispatch` text, and register `tool_result_read`. Program values are not truncated. |
 | `resultBudgetCharacters` | integer | `8000` | Direct-dispatch model-text budget used when `resultBudget` is on. |
 | `familyDiscovery` | `family` \| `matched` | `family` | `matched` discovers only tools whose schema was returned. |
 | `autoloadMaxTools` | integer | `0` | When positive, a deferred catalog of this size or smaller is placed on the frozen surface at first assembly. Later registrations do not expand it. |
 
-## Stable direct tools
+## Direct surface
 
 The bundle patch ships these patterns:
 
@@ -64,15 +59,15 @@ alwaysVisible:
   - ask_user_question
 ```
 
-`tool_search` and `tool_dispatch` are added automatically. A matching tool must
-exist in the registered composition when the first assembly freezes the session
-surface. An exact entry offered by an inherited inclusion but still gated per
-Agent is allowed in advance and appears once the provider makes it ready. Tools
-registered later enter the deferred catalog even when their names match an
-`alwaysVisible` wildcard, so the active session prefix stays stable; a new
-session sees the new composition. Keep the list small: every entry costs input
-tokens on every request. Add a tool only when its schema is cheap relative to a
-search-then-dispatch round.
+`tool_search` and `tool_dispatch` are added automatically.
+A matching tool must exist in the registered composition when the first assembly
+freezes the session surface. An exact entry offered by an inherited inclusion
+but still gated per Agent is allowed in advance and appears once the provider
+makes it ready. Tools registered later enter the deferred catalog even when
+their names match an `alwaysVisible` wildcard, so the active session prefix
+stays stable; a new session sees the new composition. Keep the list small:
+every entry costs input tokens on every request. Add a tool only when its schema
+is cheap relative to a search round.
 
 ## Wildcards
 
@@ -101,10 +96,9 @@ Rules are evaluated in order and a tool belongs to at most one configured
 family. Unmatched tools group by the first underscore-delimited prefix when at
 least two share it; generic verb prefixes (`get`, `set`, `list`, `create`,
 `delete`, `update`, `add`, `remove`, `cancel`, `run`, `start`, `stop`, `send`,
-`read`, `write`, `new`, `check`) never merge. In stable mode family metadata
-improves exact-tool search and one search discovers the whole family; a wrong
-rule therefore unlocks unrelated names. In dynamic mode the highest-ranked
-whole family becomes natively visible. Keep custom rules precise.
+`read`, `write`, `new`, `check`) never merge. Family metadata improves
+exact-tool search and one search discovers the whole family, so a wrong rule
+unlocks unrelated names. Keep custom rules precise.
 
 Built-in rules cover browser, vision, image generation, filesystem, terminal,
 web, database, remote operations, memory, workbench, teams, subagents,
@@ -124,26 +118,76 @@ skillBindings:
     groups: [database]
 ```
 
-Stable mode marks bound tools as dispatchable; the Skill instructions should
-describe the tools and their arguments, otherwise call `tool_search` to load
-the exact definitions. Dynamic mode activates the bound native families under
-its normal cap, budget, and LRU rules.
+Bound tools become direct-callable when `native-call` is enabled and are
+dispatchable in every mode; the Skill instructions should describe the tools and their arguments,
+otherwise call `tool_search` to load the exact definitions.
 
 ## Discovery gate
 
-With `requireDiscovery: true`, `tool_dispatch` accepts names matched by a
-successful search, listed as a family sibling, or introduced by a Skill
-binding. This catches guessed or stale names before nested execution.
+When `native-call` is enabled, a tool can be called directly only after a successful search
+loaded its definition or a Skill binding granted it. In every mode,
+`requireDiscovery: true` makes `tool_dispatch` accept names matched by a search,
+listed as a family sibling, or introduced by a Skill binding. This catches
+guessed or stale names before execution.
 
-A `status` listing is browse-only by default: it shows every family and member
-name but does not unlock dispatch. The rejection message points to the
-deterministic recovery — search the exact name once and dispatch. Set
-`statusGrantsDiscovery: true` to let one status call unlock the whole catalog;
-that trades away the seen-schema guarantee, so reserve it for deployments with
-approval layers or read-only tool surfaces. `requireDiscovery: false` is for
-deployments where another trusted catalog supplies exact names and schemas;
-direct calls to deferred names remain denied and must still go through
-`tool_dispatch`.
+The rejection message points to the deterministic recovery — search the exact
+name once and dispatch. Direct calls still need a loaded schema or a
+Skill-binding grant.
+`requireDiscovery: false` is for deployments where another trusted catalog
+supplies exact names and schemas; it makes dispatch accept catalog names
+without a discovery grant, while direct calls to deferred names remain denied
+unless already loaded.
+
+## Direct calls
+
+Direct calls are enabled by default because the default mode set is
+`[stable-proxy, native-call]`. The combined modes behave as the previous hybrid:
+the model can call a search-loaded tool directly on the next step or dispatch it
+with `tool_dispatch`. The discovery prompt offers both routes, and the system
+prompt lists deferred tool names without loading their schemas. Set
+`mode: [stable-proxy]` for the dispatcher-only fallback, which keeps the
+capability summary because it has no direct-call route.
+The top-level tool declarations stay unchanged; discovered definitions and
+parameter descriptions are present only in the append-only search result.
+`tool_search` accepts full matches (including repeats) as direct-callable;
+family siblings marked `name-only` still need an exact-name search before a
+direct call, but are dispatchable once discovered. Skill-bound tools are
+direct-callable through their Skill contract. Disabled tools remain rejected.
+
+This mechanism is a possession-style execution admission, not DSH's native
+tool-addition protocol. The [README comparison](../README.md#direct-calls)
+distinguishes the two. The plugin has no native tool-addition mode.
+
+Direct calls require a host build that exposes `ToolsService.setInjected`. If the
+running host lacks it and `autoPatchHost` is true (the default), the plugin
+applies the bundled host patch at load to the running profile's DSH
+`installAnchor` and requires a DSH restart; no `DSH_ROOT` or shared
+`profiles/node_modules` layer is required. With
+`autoPatchHost: false`, the plugin refuses a mode set that includes `native-call`
+on an unpatched host. A mode set that includes `native-call` is incompatible
+with `legacyResults: true`; use `mode: [stable-proxy]` for the legacy output
+envelopes. Same-step discovery and a direct call are not
+supported because the host captures the step's tool declarations before the
+search result exists. PTC root registries are not supported. See the
+[stable native-call plan](./plans/stable-native-call.md) for the host contract
+and verification coverage.
+
+The helper remains available for custom installations and for
+`autoPatchHost: false`. Apply it from this checkout with `pnpm run patch:host`.
+It is pure Node; it finds the installed host through `--root`, `DSH_ROOT`,
+`DSH_INSTALL_DIR`, module resolution of `@deepseek-ai/dsh`, then the legacy
+`$DSH_HOME` (default `~/.dsh`) shared layer, and needs no external `patch`
+command. Pass `-- --dry-run` to check without writing, or `-- --root <path>` to
+name the DSH package for a custom installation. It validates the exact
+DSH/dsh-tools version pair; the current patch target table covers `0.3.0-rc.4`
+and `0.3.0-rc.5`. It backs up the patched files, applies the patch, and verifies
+it before reporting success. It replaces files atomically and refuses targets
+that are symbolic links or resolve outside the package.
+
+Both patch paths keep the original files in a hidden
+`.stable-direct-backup-*` directory inside the patched package. The helper
+prints that path; the automatic path reports it in the restart error. Copy the
+original files back and restart DSH to roll back the host patch.
 
 ## Guidance deferral
 
@@ -175,8 +219,8 @@ into a Skill or keep the section always visible.
 ceil(JSON.stringify(schema).length / charactersPerToken)
 ```
 
-This is deterministic diagnostic data, not provider billing. In stable mode
-`estimatedSavedTokens` is the deferred catalog estimate, mirrored as
+This is deterministic diagnostic data, not provider billing. For the frozen
+surface, `estimatedSavedTokens` is the deferred catalog estimate, mirrored as
 `omittedDefinitionTokens`; it is not a net task saving. The baseline helper is a
 character measurement, not a paid run.
 
@@ -198,9 +242,9 @@ and clearing the query restores the previous collapse state.
 
 Tools registered in an agent's own scope cannot be restricted away, so the page
 marks them **agent scope** and locks their control: the host cannot keep their
-schema out of the request. `tool_search` is **plugin-fixed** in both modes;
-`tool_dispatch` and `tool_result_read` (when `resultBudget` registers it) are
-**plugin-fixed** in `stable-proxy` mode. Neither fixed kind nor an agent-scope
+schema out of the request. `tool_search` and `tool_dispatch` are
+**plugin-fixed** in every mode; `tool_result_read` (when `resultBudget`
+registers it) is **plugin-fixed** as well. Neither fixed kind nor an agent-scope
 row can be disabled. All other rows can move between the three states, except
 that a positive `autoloadMaxTools` locks the controls; the disabled list still
 wins while it is on.
@@ -217,8 +261,8 @@ registered after the first assembly stays in the catalog.
 
 `disabledTools` is an exact-name list. It removes a name from the direct
 surface, the deferred catalog, the capability summary, and that tool's
-`tool:<name>` prompt guidance, so a search, a `status` listing, a direct call,
-and `tool_dispatch` all fail to reach it. It overrides `alwaysVisible`. The list
+`tool:<name>` prompt guidance, so a search, a direct call, and `tool_dispatch`
+all fail to reach it. It overrides `alwaysVisible`. The list
 does not unregister the tool, erase history, or act as an authorization
 boundary; see [requirements](./requirements.md#non-goals).
 
@@ -251,19 +295,9 @@ Each page write appends a complete canonical choice list as a plugin record, and
 the last valid record wins, so an interrupted or older record cannot resurrect a
 stale combination. A choice takes effect the next time that session prepares its
 tool surface. It may change that session's provider prefix once, without
-changing another session. The page is available in both modes.
+changing another session. The page is available in every mode.
 
 Like the global disabled list, this is model reachability rather than an
 authorization boundary. A schema or search result already in the conversation's
 history cannot be erased, and programmatic callers outside the plugin's routing
 keep their own access.
-
-## Dynamic mode
-
-`mode: dynamic` retains the v0.1 behavior: a search activates whole native
-families, and activation, eviction, or expiry changes the request tool set.
-Prefer stable mode when context-cache reuse matters. When activation exceeds
-`maxActiveGroups` or `maxActiveToolTokens`, the least recently used unprotected
-family is removed first; the current search's families are protected, and a
-requested family that alone exceeds the budget stays active and reports the
-over-budget estimate.

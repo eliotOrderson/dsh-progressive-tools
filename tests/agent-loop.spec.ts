@@ -35,6 +35,17 @@ function oneStopResponse(): AsyncIterable<StreamChunk> {
   })()
 }
 
+function toolCallResponse(id: string, name: string, args: unknown): AsyncIterable<StreamChunk> {
+  const callId = ToolCallId(id)
+  const argumentsText = JSON.stringify(args)
+  return (async function* () {
+    yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+    yield { type: 'tool-call-delta', index: 0, id: callId, name, argumentsDelta: argumentsText }
+    yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name, arguments: argumentsText } }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  })()
+}
+
 function writeVolatile(ref: object, value: unknown): void {
   const key = Object.getOwnPropertySymbols(ref).find(symbol => symbol.description === 'cosmokit.volatile.write')
   if (key === undefined) throw new Error('volatile write method missing')
@@ -55,6 +66,57 @@ function systemOf(request: GenerateOptions | undefined): string {
 }
 
 describe('AgentLoop request integration', () => {
+  it('calls a discovered tool on the next step while keeping the request tools stable', async () => {
+    const ctx = new Context()
+    await mountCore(ctx)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LlmRuntime)
+    for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
+      ctx.tools.register(fixtureTool(name))
+    }
+    await ctx.plugin(ProgressiveTools, {
+      mode: ['native-call'],
+      groups: [
+        { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
+        { id: 'database', include: ['db_*'], description: 'Database tools' },
+      ],
+    })
+    await ctx.plugin(AgentLoop, { agents: [] })
+
+    const requests: GenerateOptions[] = []
+    const responses = [
+      toolCallResponse('direct-search', 'tool_search', { query: 'browser navigation' }),
+      toolCallResponse('direct-open', 'browser_open', {}),
+    ]
+    ctx.on('llm/stream', (options) => {
+      requests.push(options)
+      return responses.shift() ?? oneStopResponse()
+    })
+
+    const agent = await ctx.agentLoop.create(SessionId('direct-request-integration'), {
+      provider: 'fixture',
+      model: 'fixture',
+    })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'open a browser page' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+
+    expect(requests).toHaveLength(3)
+    expect(requests[0]?.tools?.map(tool => tool.name).sort()).toEqual([
+      'ask_user_question',
+      'skill',
+      'tool_dispatch',
+      'tool_search',
+    ])
+    expect(JSON.stringify(requests[1]?.tools)).toBe(JSON.stringify(requests[0]?.tools))
+    expect(JSON.stringify(requests[2]?.tools)).toBe(JSON.stringify(requests[0]?.tools))
+    expect(systemOf(requests[1])).toBe(systemOf(requests[0]))
+    expect(systemOf(requests[2])).toBe(systemOf(requests[0]))
+    expect(JSON.stringify(requests[2]?.messages)).toContain('ran:browser_open')
+  })
+
   it('sends a minimal first request and preserves the exact tool prefix after discovery', async () => {
     const ctx = new Context()
     await mountCore(ctx)
@@ -64,6 +126,7 @@ describe('AgentLoop request integration', () => {
       ctx.tools.register(fixtureTool(name))
     }
     await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [
         { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
         { id: 'database', include: ['db_*'], description: 'Database tools' },
@@ -115,16 +178,17 @@ describe('AgentLoop request integration', () => {
     expect(JSON.stringify(requests[1]?.tools)).toBe(JSON.stringify(requests[0]?.tools))
     expect(systemOf(requests[1])).toBe(systemOf(requests[0]))
 
-    // A status listing and the family-wide discovery it precedes must not
+    // A second search and the family-wide discovery it precedes must not
     // write back into the stable prefix either.
-    const status = await executeOne(ctx, {
+    const second = await executeOne(ctx, {
       signal,
-      callId: ToolCallId('integration-status'),
+      callId: ToolCallId('integration-second-search'),
       name: 'tool_search',
-      arguments: { action: 'status' },
+      arguments: { query: 'database' },
       agent,
     })
-    expect(status.isError).toBe(false)
+    expect(second.isError).toBe(false)
+    expect(searchMatches(second)).toContain('db_query')
 
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue again' }],
@@ -153,6 +217,7 @@ describe('AgentLoop request integration', () => {
         return ProgressiveTools.apply(inner, config)
       },
     }, {
+      mode: ['stable-proxy'],
       groups: [
         { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
         { id: 'database', include: ['db_*'], description: 'Database tools' },
@@ -217,6 +282,7 @@ describe('AgentLoop request integration', () => {
         return ProgressiveTools.apply(inner, config)
       },
     }, {
+      mode: ['stable-proxy'],
       groups: [
         { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
         { id: 'database', include: ['db_*'], description: 'Database tools' },
@@ -295,6 +361,7 @@ describe('AgentLoop request integration', () => {
         return ProgressiveTools.apply(inner, config)
       },
     }, {
+      mode: ['stable-proxy'],
       alwaysVisible: ['browser_open'],
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
@@ -345,6 +412,7 @@ describe('AgentLoop request integration', () => {
         return ProgressiveTools.apply(inner, config)
       },
     }, {
+      mode: ['stable-proxy'],
       alwaysVisible: ['late_*'],
       groups: [
         { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
@@ -410,6 +478,7 @@ describe('AgentLoop request integration', () => {
       ctx.tools.register(fixtureTool(name))
     }
     await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [
         { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
         { id: 'database', include: ['db_*'], description: 'Database tools' },
@@ -481,6 +550,7 @@ describe('AgentLoop request integration', () => {
     await ctx.plugin(LlmRuntime)
     ctx.tools.register(fixtureTool('browser_open'))
     await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
     await ctx.plugin(AgentLoop, { agents: [] })

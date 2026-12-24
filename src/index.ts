@@ -1,9 +1,11 @@
 /**
  * Cache-stable progressive disclosure for the DeepSeek Harness tool registry.
  *
- * The default mode keeps one byte-stable model-facing surface and dispatches
- * deferred tools through the ordinary Harness execution pipeline. A legacy
- * dynamic mode remains available for deployments that require native schemas.
+ * The default mode set enables native-call and stable-proxy together. Native-call
+ * keeps one byte-stable model-facing surface, admits search-loaded direct calls
+ * through the ordinary Harness execution pipeline, and keeps the dispatcher
+ * available. stable-proxy is the dispatcher-only fallback for hosts without the
+ * admission patch.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,29 +13,16 @@ import type { Config } from './config/schema.js'
 import { install } from './runtime/install.js'
 
 export { buildCatalog, estimateSchemaTokens, searchCatalog, searchTools } from './catalog/index.js'
-export {
-  activateGroups,
-  createProgressiveState,
-  expireGroups,
-  proposeSearch,
-  restoreSnapshot,
-  snapshotState,
-  touchTool,
-} from './runtime/progressive.js'
 export { Config } from './config/schema.js'
 export { resolveConfig } from './config/resolve.js'
 export type {
-  ActiveGroupState,
   CatalogTool,
-  DeferredGroupSummary,
   DeferredToolMatch,
   ProgressiveMode,
   ProxySearchResultValue,
   ResolvedConfig,
   SearchMatch,
-  SearchResultValue,
   SkillBindingConfig,
-  StateSnapshot,
   ToolCatalog,
   ToolGroup,
   ToolGroupConfig,

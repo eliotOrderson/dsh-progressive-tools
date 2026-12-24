@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const SKIP = new Set(['node_modules', 'lib', 'coverage', '.git', '.worktrees'])
+const SKIP = new Set(['node_modules', 'lib', 'coverage', '.git', '.worktrees', '.dsh-patched'])
 const LINK = /!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?\s*\)/g
 const IMG_SRC = /<img\b[^>]*\bsrc="([^"]+)"/g
 const TEST_FILE = /`([a-z0-9-]+\.spec\.ts)`/g

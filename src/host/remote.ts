@@ -13,7 +13,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { scopeChainOf } from '@deepseek-ai/dsh-scope'
 import type { ResolvedConfig } from '../types/index.js'
 import { buildCatalog } from '../catalog/build.js'
-import { autoloadsSurface, baseSurfaceNames, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
+import { autoloadsSurface, fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
 import { SessionOverrideStore } from '../session/records.js'
 import { classifyTools, type ToolGroupInfo } from '../shared/classify.js'
 import { indexFromCatalog, type SearchCatalogIndex } from '../shared/search-catalog.js'
@@ -275,7 +275,7 @@ export class ProgressiveToolsCatalog {
     const pluginFixed = fixedSurfaceNames(config)
     const fixed = new Set([...pluginFixed, ...own])
     const globalDisabled = new Set(config.disabledTools.filter(name => !fixed.has(name)))
-    const base = baseSurfaceNames(visible, config)
+    const base = stableSurfaceNames(visible, config)
     for (const name of fixed) base.add(name)
     const state = store.stateOf(agent.session)
     const surface = resolveSessionSurface(
@@ -331,7 +331,7 @@ export class ProgressiveToolsCatalog {
       groups: classified.groups,
       patterns: [...config.alwaysVisible],
       disabled: [...surface.disabled].filter(name => !fixed.has(name) && available.has(name)).sort(),
-      autoload: config.mode === 'stable-proxy' && autoloadsSurface(visible, config),
+      autoload: autoloadsSurface(visible, config),
       overrides: state.tools,
       revision: state.revision,
       search: indexFromCatalog(searchCatalog),

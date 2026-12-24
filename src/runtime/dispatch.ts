@@ -99,15 +99,13 @@ export async function executeDispatch(
   if (exec.agent === undefined) throw new Error(`${config.dispatchToolName} requires an agent-scoped execution`)
   const target = dispatchTarget(args, config.dispatchToolName)
   const state = prepareStableState(runtime, exec.agent)
-  if (!state.progressive.catalog.tools.has(target.tool)) {
+  if (!state.catalog.tools.has(target.tool)) {
     if (state.stableNames?.has(target.tool)) {
       throw new Error(`tool ${JSON.stringify(target.tool)} is already visible and should be called directly`)
     }
     throw new Error(`tool ${JSON.stringify(target.tool)} is not in the deferred catalog`)
   }
-  if (config.requireDiscovery
-    && !state.discovered.has(target.tool)
-    && !(config.statusGrantsDiscovery && state.catalogListed)) {
+  if (config.requireDiscovery && !state.discovered.has(target.tool)) {
     throw new Error(`tool ${JSON.stringify(target.tool)} has not been discovered; call ${config.toolName} with the exact name ${JSON.stringify(target.tool)} as the query to load its schema, then dispatch`)
   }
   // The stable surface restricts deferred tools away from the agent view, so

@@ -2,6 +2,7 @@
 
 import type {
   FamilyDiscovery,
+  ProgressiveMode,
   RepeatDefinitions,
   ResolvedConfig,
   SurfaceProfile,
@@ -9,9 +10,9 @@ import type {
 } from '../types/index.js'
 import {
   CODING_PROFILE_PATTERNS,
-  DEFAULT_ACTIVATION_GROUP_LIMIT,
   DEFAULT_ALWAYS_VISIBLE,
   DEFAULT_AUTOLOAD_MAX_TOOLS,
+  DEFAULT_AUTO_PATCH_HOST,
   DEFAULT_CAPABILITY_SUMMARY_CHARACTERS,
   DEFAULT_CHARACTERS_PER_TOKEN,
   DEFAULT_DEFER_TOOL_GUIDANCE,
@@ -20,19 +21,15 @@ import {
   DEFAULT_FAMILY_DISCOVERY,
   DEFAULT_GROUPS,
   DEFAULT_LEGACY_RESULTS,
-  DEFAULT_MAX_ACTIVE_GROUPS,
-  DEFAULT_MAX_ACTIVE_TOOL_TOKENS,
   DEFAULT_MAX_RESULT_CHARACTERS,
   DEFAULT_MAX_RESULTS,
-  DEFAULT_MODE,
+  DEFAULT_MODES,
   DEFAULT_PROFILE,
   DEFAULT_REPEAT_DEFINITIONS,
   DEFAULT_REQUIRE_DISCOVERY,
   DEFAULT_RESULT_BUDGET,
   DEFAULT_RESULT_BUDGET_CHARACTERS,
-  DEFAULT_RETENTION_TURNS,
   DEFAULT_SKILL_BINDINGS,
-  DEFAULT_STATUS_GRANTS_DISCOVERY,
   DEFAULT_TOOL_NAME,
 } from './defaults.js'
 import { samePatterns } from './patterns.js'
@@ -66,9 +63,20 @@ function integer(value: number, path: string, minimum: number): number {
 }
 
 export function resolveConfig(config: Config = {}): ResolvedConfig {
-  const mode = config.mode ?? DEFAULT_MODE
-  if (mode !== 'stable-proxy' && mode !== 'dynamic') {
-    throw new Error('mode must be either "stable-proxy" or "dynamic"')
+  const configuredModes = config.mode ?? DEFAULT_MODES
+  if (!Array.isArray(configuredModes) || configuredModes.length === 0) {
+    throw new Error('mode must be a non-empty array of "stable-proxy" and/or "native-call"')
+  }
+  for (const value of configuredModes) {
+    if (value !== 'native-call' && value !== 'stable-proxy') {
+      throw new Error('mode must be a non-empty array of "stable-proxy" and/or "native-call"')
+    }
+  }
+  const mode: readonly ProgressiveMode[] = [...new Set(configuredModes)]
+  const requireDiscovery = config.requireDiscovery ?? DEFAULT_REQUIRE_DISCOVERY
+  const legacyResults = config.legacyResults ?? DEFAULT_LEGACY_RESULTS
+  if (mode.includes('native-call') && legacyResults) {
+    throw new Error('native-call does not support legacyResults; use mode: [stable-proxy] instead')
   }
   const toolName = nonEmpty(config.toolName ?? DEFAULT_TOOL_NAME, 'toolName')
   const dispatchToolName = nonEmpty(
@@ -115,17 +123,9 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     return { skill, groups: boundGroups }
   })
   const maxResults = integer(config.maxResults ?? DEFAULT_MAX_RESULTS, 'maxResults', 1)
-  const activationGroupLimit = integer(
-    config.activationGroupLimit ?? DEFAULT_ACTIVATION_GROUP_LIMIT,
-    'activationGroupLimit',
-    1,
-  )
-  const maxActiveGroups = integer(config.maxActiveGroups ?? DEFAULT_MAX_ACTIVE_GROUPS, 'maxActiveGroups', 1)
-  if (activationGroupLimit > maxActiveGroups) {
-    throw new Error('activationGroupLimit must not exceed maxActiveGroups')
-  }
   return {
     mode,
+    autoPatchHost: config.autoPatchHost ?? DEFAULT_AUTO_PATCH_HOST,
     toolName,
     dispatchToolName,
     alwaysVisible,
@@ -133,23 +133,14 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     groups,
     skillBindings,
     maxResults,
-    activationGroupLimit,
-    maxActiveGroups,
-    maxActiveToolTokens: integer(
-      config.maxActiveToolTokens ?? DEFAULT_MAX_ACTIVE_TOOL_TOKENS,
-      'maxActiveToolTokens',
-      1,
-    ),
-    retentionTurns: integer(config.retentionTurns ?? DEFAULT_RETENTION_TURNS, 'retentionTurns', 0),
     charactersPerToken: integer(
       config.charactersPerToken ?? DEFAULT_CHARACTERS_PER_TOKEN,
       'charactersPerToken',
       1,
     ),
-    requireDiscovery: config.requireDiscovery ?? DEFAULT_REQUIRE_DISCOVERY,
-    statusGrantsDiscovery: config.statusGrantsDiscovery ?? DEFAULT_STATUS_GRANTS_DISCOVERY,
+    requireDiscovery,
     deferToolGuidance: config.deferToolGuidance ?? DEFAULT_DEFER_TOOL_GUIDANCE,
-    legacyResults: config.legacyResults ?? DEFAULT_LEGACY_RESULTS,
+    legacyResults,
     maxResultCharacters: integer(
       config.maxResultCharacters ?? DEFAULT_MAX_RESULT_CHARACTERS,
       'maxResultCharacters',

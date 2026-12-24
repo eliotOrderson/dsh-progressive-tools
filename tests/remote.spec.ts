@@ -27,7 +27,7 @@ function tool(name: string) {
 
 describe('catalogSnapshot', () => {
   it('separates fixed plugin tools and drops the program transport', () => {
-    const config = resolveConfig({ alwaysVisible: ['read'] })
+    const config = resolveConfig({ mode: ['stable-proxy'], alwaysVisible: ['read'] })
     const snapshot = catalogSnapshot(
       [schema('tool_dispatch'), schema('run_code'), schema('bash'), schema('tool_search'), schema('read')],
       config,
@@ -93,16 +93,19 @@ describe('catalogSnapshot', () => {
     expect(fixed(false)).toBe(false)
   })
 
-  it('does not claim stable-only transport names in dynamic mode', () => {
-    const config = resolveConfig({ mode: 'dynamic', resultBudget: true })
-    const snapshot = catalogSnapshot(
-      [schema('tool_search'), schema('tool_dispatch'), schema('tool_result_read'), schema('read')],
-      config,
-    )
-    const entry = (name: string) => snapshot.tools.find(tool => tool.name === name)
-    expect(entry('tool_search')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
-    expect(entry('tool_dispatch')).toMatchObject({ fixed: false, fixedReason: null })
-    expect(entry('tool_result_read')).toMatchObject({ fixed: false, fixedReason: null })
+  it('treats the dispatcher as fixed in both modes', () => {
+    const schemas = [schema('tool_search'), schema('tool_dispatch'), schema('tool_result_read'), schema('read')]
+    const stable = catalogSnapshot(schemas, resolveConfig({ mode: ['stable-proxy'], resultBudget: true }))
+    const stableEntry = (name: string) => stable.tools.find(tool => tool.name === name)
+    expect(stableEntry('tool_search')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
+    expect(stableEntry('tool_dispatch')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
+    expect(stableEntry('tool_result_read')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
+
+    const direct = catalogSnapshot(schemas, resolveConfig({ mode: ['native-call'], resultBudget: true }))
+    const directEntry = (name: string) => direct.tools.find(tool => tool.name === name)
+    expect(directEntry('tool_search')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
+    expect(directEntry('tool_dispatch')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
+    expect(directEntry('tool_result_read')).toMatchObject({ fixed: true, fixedReason: 'plugin' })
   })
 })
 
@@ -111,8 +114,11 @@ describe('catalog Remote', () => {
     const ctx = new Context()
     await mountCore(ctx)
     for (const name of ['read', 'bash', 'mystery']) ctx.tools.register(tool(name))
-    const config = resolveConfig({ alwaysVisible: ['read', 'bash'] })
-    const plugin = ctx.plugin(ProgressiveTools, { alwaysVisible: ['read', 'bash'] })
+    const config = resolveConfig({ mode: ['stable-proxy'], alwaysVisible: ['read', 'bash'] })
+    const plugin = ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
+      alwaysVisible: ['read', 'bash'],
+    })
     await plugin
 
     const remote = (ctx as unknown as { get(name: string): unknown }).get('progressiveTools')
@@ -164,7 +170,7 @@ describe('catalog Remote', () => {
       scope.ctx.tools.restrict({ allow: ['read'] })
     }, { inject: ['tools'] }))
     ctx.provide('agents', { list: () => [agentKey] })
-    const plugin = ctx.plugin(ProgressiveTools, { alwaysVisible: ['read'] })
+    const plugin = ctx.plugin(ProgressiveTools, { mode: ['stable-proxy'], alwaysVisible: ['read'] })
     await plugin
 
     const remote = (ctx as unknown as { get(name: string): unknown }).get('progressiveTools') as ProgressiveToolsCatalog
@@ -184,7 +190,7 @@ describe('catalog Remote', () => {
       scope.ctx.tools.register(tool('own_tool'))
     }, { inject: ['tools'] }))
     ctx.provide('agents', { list: () => [agent] })
-    const plugin = ctx.plugin(ProgressiveTools, { alwaysVisible: ['read'] })
+    const plugin = ctx.plugin(ProgressiveTools, { mode: ['stable-proxy'], alwaysVisible: ['read'] })
     await plugin
 
     const remote = (ctx as unknown as { get(name: string): unknown }).get('progressiveTools') as ProgressiveToolsCatalog
@@ -242,7 +248,7 @@ describe('catalog Remote', () => {
     let written: unknown
     ctx.provide('configEditor', {
       edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
-        written = change({ mode: 'stable-proxy', alwaysVisible: ['read'] })
+        written = change({ mode: ['stable-proxy'], alwaysVisible: ['read'] })
       },
     })
     const remote = new ProgressiveToolsCatalog(
@@ -255,7 +261,7 @@ describe('catalog Remote', () => {
       saved: true,
       patterns: ['read', 'bash'],
     })
-    expect(written).toEqual({ mode: 'stable-proxy', alwaysVisible: ['read', 'bash'] })
+    expect(written).toEqual({ mode: ['stable-proxy'], alwaysVisible: ['read', 'bash'] })
   })
 
   it('writes both surface lists and filters fixed and agent-scope names', async () => {
@@ -266,7 +272,7 @@ describe('catalog Remote', () => {
     let written: unknown
     ctx.provide('configEditor', {
       edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
-        written = change({ mode: 'stable-proxy', alwaysVisible: ['read'], disabledTools: ['bash'] })
+        written = change({ mode: ['stable-proxy'], alwaysVisible: ['read'], disabledTools: ['bash'] })
       },
     })
     const remote = new ProgressiveToolsCatalog(
@@ -284,7 +290,7 @@ describe('catalog Remote', () => {
       disabled: ['bash'],
     })
     expect(written).toEqual({
-      mode: 'stable-proxy',
+      mode: ['stable-proxy'],
       alwaysVisible: ['read'],
       disabledTools: ['bash'],
     })
@@ -299,7 +305,7 @@ describe('catalog Remote', () => {
     ctx.provide('configEditor', {
       edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
         written = change({
-          mode: 'stable-proxy',
+          mode: ['stable-proxy'],
           alwaysVisible: ['read'],
           disabledTools: ['bash', 'own_tool', 'tool_search', 'run_code'],
         })
@@ -317,7 +323,7 @@ describe('catalog Remote', () => {
       disabled: ['bash'],
     })
     expect(written).toEqual({
-      mode: 'stable-proxy',
+      mode: ['stable-proxy'],
       alwaysVisible: ['read'],
       disabledTools: ['bash', 'own_tool', 'tool_search', 'run_code'],
     })

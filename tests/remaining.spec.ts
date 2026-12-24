@@ -59,6 +59,7 @@ async function surface(options: {
   if (options.mode === 'both') await ctx.plugin(BindingRuntime, { language: 'typescript' })
   for (const tool of options.tools) ctx.tools.register(tool)
   await ctx.plugin(ProgressiveTools, {
+    mode: ['stable-proxy'],
     groups: [
       { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
       { id: 'database', include: ['db_*'], description: 'Database tools' },
@@ -109,7 +110,7 @@ describe('remaining cost work', () => {
   })
 
   // run_code budget shaping needs a PTC root, which is unsupported in DSH
-  // 0.3.0-rc.4; the stable-surface behaviour is covered above.
+  // 0.3.0-rc.5; the stable-surface behaviour is covered above.
   it.skip('budgets run_code model text and leaves the program value intact', async () => {
     const body = 'payload '.repeat(2_000)
     const hosted = await surface({
@@ -164,6 +165,7 @@ describe('remaining cost work', () => {
       },
     }))
     await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
     const session = createTestSession(SessionId('remaining-abort'))
@@ -223,6 +225,7 @@ describe('remaining cost work', () => {
       },
     }))
     await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
     const session = createTestSession(SessionId('remaining-cancel'))

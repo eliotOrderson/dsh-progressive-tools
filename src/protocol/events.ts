@@ -1,10 +1,10 @@
 /**
- * Session event parsing: turn/time extraction, nested dispatch discovery, and
- * definition visibility tracking. Deliberately tolerant of older log shapes.
+ * Session event parsing: nested dispatch discovery and definition visibility
+ * tracking. Deliberately tolerant of older log shapes.
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ActiveGroupState, StateSnapshot, ToolSchemaView } from '../types/index.js'
+import type { ToolSchemaView } from '../types/index.js'
 import { SEARCH_PROTOCOL_V3 } from './projection.js'
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -18,34 +18,6 @@ function parseJson(value: unknown): unknown {
   } catch {
     return undefined
   }
-}
-
-function parseActiveGroup(value: unknown): ActiveGroupState | undefined {
-  if (!isRecord(value)
-    || typeof value.id !== 'string'
-    || !Number.isSafeInteger(value.activatedAtTurn)
-    || !Number.isSafeInteger(value.lastUsedTurn)) return undefined
-  return {
-    id: value.id,
-    activatedAtTurn: value.activatedAtTurn as number,
-    lastUsedTurn: value.lastUsedTurn as number,
-  }
-}
-
-export function parseSnapshot(value: unknown): StateSnapshot | undefined {
-  if (!isRecord(value) || !Array.isArray(value.activeGroups)) return undefined
-  const activeGroups: ActiveGroupState[] = []
-  for (const candidate of value.activeGroups) {
-    const parsed = parseActiveGroup(candidate)
-    if (parsed === undefined) return undefined
-    activeGroups.push(parsed)
-  }
-  return { activeGroups }
-}
-
-export function snapshotFromSearchValue(value: unknown): StateSnapshot | undefined {
-  if (!isRecord(value) || value.protocol !== 'dsh-progressive-tools/v1') return undefined
-  return parseSnapshot(value.state)
 }
 
 function stringArray(value: unknown): string[] | undefined {
@@ -82,10 +54,11 @@ export function discoveredFromSearchValue(value: unknown): string[] | undefined 
   return names.size > 0 ? [...names] : undefined
 }
 
-export function statusFromSearchValue(value: unknown): boolean {
-  return isRecord(value)
-    && (value.protocol === 'dsh-progressive-tools/v2' || value.protocol === SEARCH_PROTOCOL_V3)
-    && value.action === 'status'
+/** Names whose call contract was loaded by a stable-direct search. */
+export function directCallableFromSearchValue(value: unknown): string[] | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.protocol !== 'dsh-progressive-tools/v2' && value.protocol !== SEARCH_PROTOCOL_V3) return undefined
+  return stringArray(value.directCallableTools)
 }
 
 export function textContentValue(content: unknown): unknown {
@@ -175,11 +148,6 @@ export function skillNameFromArguments(value: unknown): string | undefined {
   if (typeof parsed.name === 'string') return parsed.name
   if (typeof parsed.skill === 'string') return parsed.skill
   return undefined
-}
-
-export function eventTurn(event: unknown): number {
-  if (!isRecord(event) || !isRecord(event.data) || !Number.isSafeInteger(event.data.turn)) return 0
-  return event.data.turn as number
 }
 
 export function cloneSchemas(

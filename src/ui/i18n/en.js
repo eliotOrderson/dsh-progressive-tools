@@ -1,6 +1,6 @@
 export const en = {
   title: 'Tools',
-  description: 'Each tool has three states: enabled stays on the default surface; deferred enters the deferred catalog, where the model finds it with tool_search and calls it through tool_dispatch; disabled removes it from every model-facing path. Saving writes the profile configuration and applies it without restarting the plugin.',
+  description: 'Each tool has three states: enabled stays on the default surface; deferred enters the deferred catalog, where the model finds it with tool_search and can call it directly or through tool_dispatch. The default mode set enables native-call and stable-proxy together; with only stable-proxy enabled, tool_dispatch is the dispatcher-only fallback. Disabled removes the tool from every model-facing path. Saving writes the profile configuration and applies it without restarting the plugin.',
   enabled: 'Enabled ({count})',
   pending: 'Deferred catalog ({count})',
   disabled: 'Disabled ({count})',
@@ -47,7 +47,7 @@ export const en = {
   statePending: 'Deferred',
   stateDisabled: 'Disabled',
   stateLabel: 'Set the state of {name}',
-  disableHint: 'Disabled hides the tool from the model request, search, and dispatch.',
+  disableHint: 'Disabled hides the tool from the model request, search, and calls.',
   emptyEnabled: 'No tools are enabled.',
   emptyPending: 'No tools are deferred.',
   emptyDisabled: 'No tools are disabled.',

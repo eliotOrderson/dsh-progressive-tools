@@ -1,16 +1,12 @@
 import type { SkillBindingConfig, ToolGroupConfig } from '../types/index.js'
 
-export const DEFAULT_MODE = 'stable-proxy' as const
+export const DEFAULT_MODES = ['stable-proxy', 'native-call'] as const
+export const DEFAULT_AUTO_PATCH_HOST = true
 export const DEFAULT_TOOL_NAME = 'tool_search'
 export const DEFAULT_DISPATCH_TOOL_NAME = 'tool_dispatch'
 export const DEFAULT_MAX_RESULTS = 2
-export const DEFAULT_ACTIVATION_GROUP_LIMIT = 1
-export const DEFAULT_MAX_ACTIVE_GROUPS = 3
-export const DEFAULT_MAX_ACTIVE_TOOL_TOKENS = 6_000
-export const DEFAULT_RETENTION_TURNS = 6
 export const DEFAULT_CHARACTERS_PER_TOKEN = 4
 export const DEFAULT_REQUIRE_DISCOVERY = true
-export const DEFAULT_STATUS_GRANTS_DISCOVERY = false
 export const DEFAULT_DEFER_TOOL_GUIDANCE = true
 export const DEFAULT_LEGACY_RESULTS = false
 export const DEFAULT_MAX_RESULT_CHARACTERS = 12_000

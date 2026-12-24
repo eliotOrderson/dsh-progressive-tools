@@ -313,6 +313,19 @@ describe('management page client', () => {
     expect(registration.options.locale).toBe('progressiveTools')
   })
 
+  it('describes native-call calls and the dispatcher fallback in both locales', async () => {
+    for (const locale of ['en', 'zh'] as const) {
+      const { registration, runtime } = setupPage({}, undefined, false, locale)
+      const tree = await renderPage(registration, runtime)
+      const description = findAll(tree, node => node.props.className === 'dpt-description')
+        .map(node => texts(node).join(''))
+        .join(' ')
+      expect(description).toContain('native-call')
+      expect(description).toContain('stable-proxy')
+      expect(description).toContain('tool_dispatch')
+    }
+  })
+
   it('splits tools into enabled, deferred, and disabled groups', async () => {
     const { registration, runtime } = setupPage()
     let tree = await renderPage(registration, runtime)

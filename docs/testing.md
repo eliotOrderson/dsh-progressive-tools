@@ -8,8 +8,34 @@ tests, build, and package validation. Skipped cases are the
 `ToolsService.executionMode` scheduling assertion (that method moved to the
 executor pipeline) and a `run_code` budget case that needs a mounted PTC root.
 `ptc.spec.ts` guards that a PTC root's surface and generated SDK are left
-unchanged because DSH `0.3.0-rc.4` exposes no public API to enumerate its
+unchanged because DSH `0.3.0-rc.4` and `0.3.0-rc.5` expose no public API to enumerate its
 bindings. CI runs the check on Node `24.22.3` and `26.13.1`.
+
+Development dependencies apply the host patch in
+`patches/@deepseek-ai__dsh-tools.stable-direct.patch` through
+`pnpm-workspace.yaml`, so the suite runs against the same
+`ToolsService.setInjected` contract that `mode: [stable-proxy, native-call]` requires. This
+patches only this repository's development dependency; it does not modify an
+installed DSH. Repository checks use the `0.3.0-rc.5` development baseline;
+the published `engines.dsh` and core peer ranges cover both `0.3.0-rc.4` and
+`0.3.0-rc.5`.
+
+`host-patch.spec.ts` copies the development package to a temporary host,
+reverse-applies the patch to produce an unpatched target, and exercises the
+helper's dry run, apply, backup, verification, and idempotent rerun. It also
+checks the version table for both supported host pairs and rejects unknown
+pairs unless `--force` is set. It verifies hard-link-safe replacement,
+symbolic-link rejection, and that restore failures still report the backup
+path.
+`plugin.spec.ts` covers load-time automatic application, opt-out, no-op when
+the API is already present, and patch-failure reporting.
+The plugin and agent-loop suites pin direct calls as the default and use
+explicit `mode: ['stable-proxy']` fixtures for the dispatcher-only fallback.
+The Vitest setup points `DSH_HOME` at an empty temporary directory, sets
+`DSH_ROOT` to that non-host directory, and clears `DSH_INSTALL_DIR`, so a
+missing development patch fails instead of falling back to module resolution
+and modifying an installed host. Tests that exercise host discovery set those
+values explicitly.
 
 ## Test boundaries
 
@@ -34,12 +60,29 @@ a real DOM or prove styling in a live profile.
 
 After installing into a profile, run `dsh --profile <name> --dump-config` and
 confirm it contains one `dsh-progressive-tools` row. In a fresh session search
-for an exact name, dispatch it, and confirm its normal approval policy applied.
+for an exact name, call it directly or dispatch it on the next step, and confirm
+its normal approval policy applied.
 Verify an approval-denied call, malformed arguments, and restoration in a
 separate session. Open the right sidebar's Tool selection page, change a
 non-fixed tool, confirm another session and the global management page keep
 their states, then reset it to global. If the deployment uses PTC, exercise the
 real interpreter including cancellation and non-text results.
+
+The default deployment uses `mode: [stable-proxy, native-call]`; its first load applies the bundled
+host patch when the API is missing and requires a restart. Restart DSH and
+confirm the host exposes `ToolsService.setInjected`. If `autoPatchHost` is
+false, run `pnpm run patch:host` first (use `-- --dry-run` to inspect, or
+`-- --root <path>` to override automatic discovery). The automatic path uses
+the running profile's DSH `installAnchor`, so a fresh profile needs neither
+`DSH_ROOT` nor a shared `profiles/node_modules` layer; module resolution,
+`DSH_INSTALL_DIR`, and the legacy shared layer remain fallbacks. Then
+search for an exact name and call the tool directly and through `tool_dispatch`
+on following steps, confirming that the request's declared tool list and system
+text did not change, and disabled or unloaded names still fail.
+
+To verify the dispatcher-only fallback, set `mode: [stable-proxy]`, restart, and
+confirm direct calls to deferred names are rejected while `tool_dispatch`
+succeeds without a host patch.
 
 ## Cache-hit reports
 

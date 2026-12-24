@@ -29,6 +29,7 @@ async function measure(legacyResults: boolean): Promise<{ value: string; content
     execute: async () => body,
   }))
   await ctx.plugin(ProgressiveTools, {
+    mode: ['stable-proxy'],
     legacyResults,
     groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
   })
@@ -73,8 +74,8 @@ describe('deterministic volume baseline', () => {
     expect(currentProgram.characters).toBeLessThan(legacyProgram.characters)
     const report = buildBaselineReport({
       pluginVersion: '0.8.0',
-      hostVersion: '0.3.0-rc.4',
-      config: { mode: 'stable-proxy', legacyResults: false, resultBudget: false },
+      hostVersion: '0.3.0-rc.5',
+      config: { mode: ['stable-proxy'], legacyResults: false, resultBudget: false },
       catalogToolCount: 1,
       omittedDefinitionTokens: 1,
       requestText: body,

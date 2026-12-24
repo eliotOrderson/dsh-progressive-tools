@@ -43,7 +43,8 @@ and compare steps with and without a `request/header` change.
   `CHANGELOG.md` in the same change. Keep both README languages in sync.
 - Comments and docs explain intent and constraints, not restatements of code.
 - Do not add runtime dependencies without discussion; the plugin depends only on
-  the DSH peer packages and the schemastery validator.
+  the DSH peer packages, the schemastery validator, and the small pure-Node
+  `diff` package used by the bundled host-patch helper.
 - Use Conventional Commit subjects and keep commits focused. Do not add
   attribution footers.
 

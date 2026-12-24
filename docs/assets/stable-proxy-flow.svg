@@ -39,7 +39,7 @@
   <text x="112" y="288" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="700" fill="#0f172a">Searchable exact definitions</text>
   <text x="112" y="316" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#475569">Name, description, parameter schema, family aliases.</text>
   <text x="112" y="338" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#475569">BM25 ranking. Exact-name miss returns empty.</text>
-  <text x="112" y="360" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#475569">status lists families. One match opens the whole family.</text>
+  <text x="112" y="360" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#475569">One match opens the whole family.</text>
   <text x="112" y="392" font-family="Arial,Helvetica,sans-serif" font-size="13" fill="#1d4ed8">Not sent on the wire until a search result.</text>
 
   <rect x="660" y="228" width="540" height="188" rx="16" fill="#ffffff" stroke="#93c5fd" filter="url(#shadow)"/>
@@ -75,7 +75,7 @@
   <rect x="465" y="626" width="8" height="156" rx="4" fill="#2563eb"/>
   <text x="497" y="656" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="700" fill="#0f172a">B  Discover a capability</text>
   <text x="497" y="684" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#475569">tool_search with a task query,</text>
-  <text x="497" y="706" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#475569">or action=status to browse families.</text>
+  <text x="497" y="706" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#475569">family: true adds sibling names.</text>
   <text x="497" y="740" font-family="Arial,Helvetica,sans-serif" font-size="13" fill="#1d4ed8">Invented names: refuse, do not search.</text>
   <text x="497" y="760" font-family="Arial,Helvetica,sans-serif" font-size="13" fill="#1d4ed8">Identifier miss: empty result.</text>
 

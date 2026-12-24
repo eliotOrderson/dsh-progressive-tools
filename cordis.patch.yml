@@ -6,6 +6,7 @@
     - id: dsh-progressive-tools
       name: '@mr.robot/dsh-progressive-tools'
       config:
+        mode: [stable-proxy, native-call]
         capabilitySummaryCharacters: 4000
         alwaysVisible:
           - read

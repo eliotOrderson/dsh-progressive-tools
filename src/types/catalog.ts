@@ -45,10 +45,3 @@ export interface DeferredToolMatch extends ToolSchemaView {
   /** Every member name of the owning family, so siblings surface in one search. */
   readonly groupTools: readonly string[]
 }
-
-/** One browsable deferred family listed by the stable-proxy status action. */
-export interface DeferredGroupSummary {
-  readonly id: string
-  readonly description: string
-  readonly tools: readonly string[]
-}

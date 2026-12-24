@@ -38,6 +38,7 @@ async function setup(overrides: ProgressiveConfig = {}, tools: ReturnType<typeof
     if (ctx.tools.get(name) === undefined) ctx.tools.register(textTool(name))
   }
   await ctx.plugin(ProgressiveTools, {
+    mode: ['stable-proxy'],
     groups: [
       { id: 'browser', include: ['browser_*'], description: 'Browser tools' },
       { id: 'database', include: ['db_*'], description: 'Database tools' },
@@ -117,7 +118,7 @@ describe('search and dispatch cost', () => {
     expect(value.budget?.singleDefinitionExceedsBudget).toBe(true)
   })
 
-  it('compacts a repeated definition and reloads it when asked', async () => {
+  it('compacts a repeated definition and returns it in full when tool_schema is true', async () => {
     const { ctx, agent } = await setup()
     await assemble(ctx, agent)
     const first = await execute(ctx, agent, 'tool_search', { query: 'db_query' }, 'repeat-1')
@@ -149,7 +150,7 @@ describe('search and dispatch cost', () => {
     if (repeated.isError) return
     expect((repeated.value as { matches: { loaded: string; parameters?: unknown }[] }).matches[0]?.loaded).toBe('repeat')
     expect((repeated.value as { matches: { parameters?: unknown }[] }).matches[0]?.parameters).toBeUndefined()
-    const reloaded = await execute(ctx, agent, 'tool_search', { query: 'db_query', reload: true }, 'repeat-3')
+    const reloaded = await execute(ctx, agent, 'tool_search', { query: 'db_query', tool_schema: true }, 'repeat-3')
     expect(reloaded.isError).toBe(false)
     if (reloaded.isError) return
     expect((reloaded.value as { matches: { loaded: string; parameters?: unknown }[] }).matches[0]?.loaded).toBe('full')
@@ -382,6 +383,7 @@ describe('search and dispatch cost', () => {
     }))
     ctx.tools.register(textTool('browser_fail'))
     await ctx.plugin(ProgressiveTools, {
+      mode: ['stable-proxy'],
       groups: [{ id: 'browser', include: ['browser_*'], description: 'Browser tools' }],
     })
     const session = createTestSession(SessionId('cost-blocks'))
@@ -469,8 +471,9 @@ describe('search and dispatch cost', () => {
     if (search.isError) return
     expect((search.value as { allDiscoveredTools?: string[] }).allDiscoveredTools).toBeDefined()
     const legacyText = (search.content[0] as { text: string }).text
-    const legacyRendered = JSON.parse(legacyText) as { protocol?: string; allDiscoveredTools?: unknown }
+    const legacyRendered = JSON.parse(legacyText) as { protocol?: string; action?: unknown; allDiscoveredTools?: unknown }
     expect(legacyRendered.protocol).toBe('dsh-progressive-tools/v2')
+    expect(legacyRendered.action).toBe('search')
     expect(legacyRendered.allDiscoveredTools).toBeUndefined()
     const dispatched = await execute(ctx, agent, 'tool_dispatch', {
       tool: 'browser_open',
@@ -527,7 +530,7 @@ describe('offline cost accounting', () => {
     const report = buildBaselineReport({
       pluginVersion: '0.7.0',
       hostVersion: '0.2.0-rc.1',
-      config: { mode: 'stable-proxy' },
+      config: { mode: ['stable-proxy'] },
       catalogToolCount: 2,
       omittedDefinitionTokens: 10,
       requestText: 'hello',

@@ -13,13 +13,14 @@ export interface SkillBindingConfig {
   readonly groups: readonly string[]
 }
 
-export type ProgressiveMode = 'stable-proxy' | 'dynamic'
+export type ProgressiveMode = 'native-call' | 'stable-proxy'
 export type SurfaceProfile = 'default' | 'coding' | 'auto'
 export type RepeatDefinitions = 'compact' | 'full'
 export type FamilyDiscovery = 'family' | 'matched'
 
 export interface ResolvedConfig {
-  readonly mode: ProgressiveMode
+  readonly mode: readonly ProgressiveMode[]
+  readonly autoPatchHost: boolean
   readonly toolName: string
   readonly dispatchToolName: string
   readonly alwaysVisible: readonly string[]
@@ -28,13 +29,8 @@ export interface ResolvedConfig {
   readonly groups: readonly ToolGroupConfig[]
   readonly skillBindings: readonly SkillBindingConfig[]
   readonly maxResults: number
-  readonly activationGroupLimit: number
-  readonly maxActiveGroups: number
-  readonly maxActiveToolTokens: number
-  readonly retentionTurns: number
   readonly charactersPerToken: number
   readonly requireDiscovery: boolean
-  readonly statusGrantsDiscovery: boolean
   readonly deferToolGuidance: boolean
   /** Restore the v2 search value and the v1 dispatch envelope. */
   readonly legacyResults: boolean

@@ -8,30 +8,29 @@ import { randomBytes } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { buildCatalog } from '../catalog/build.js'
 import {
+  directCallableFromSearchValue,
   discoveredFromSearchValue,
-  eventTurn,
   isRecord,
   nestedDispatch,
   skillNameFromArguments,
-  snapshotFromSearchValue,
-  statusFromSearchValue,
   textContentValue,
   toolResultContent,
 } from '../protocol/events.js'
-import { activateGroups, createProgressiveState, restoreSnapshot, touchTool } from './progressive.js'
-import type { ProgressiveState } from './progressive.js'
 import type { Runtime } from './install.js'
 import type { SessionToolOverride } from '../shared/session.js'
+import type { ToolCatalog } from '../types/index.js'
 
 export interface AgentState {
   readonly agent: Agent
-  readonly progressive: ProgressiveState
+  catalog: ToolCatalog
   readonly discovered: Set<string>
-  /** A status call listed the full catalog; grants dispatch only when configured. */
-  catalogListed: boolean
+  /** Search-loaded schemas that direct mode may execute without a proxy. */
+  readonly directCallable: Set<string>
   restriction: (() => void) | undefined
-  restrictableNames: Set<string>
-  eagerNames: Set<string>
+  /** Disposer for the host-side hidden execution admission set. */
+  injected: (() => void) | undefined
+  /** Names supplied to the host's hidden execution admission set. */
+  injectedNames: ReadonlySet<string>
   stableNames: Set<string> | undefined
   /** Stable candidates frozen with the surface, before disabled names are removed. */
   stableCandidates: ReadonlySet<string> | undefined
@@ -57,15 +56,6 @@ export interface AgentState {
 interface LoggedCall {
   readonly name: string
   readonly arguments: unknown
-  readonly turn: number
-}
-
-/** Latest turn recorded in the session log, or zero. */
-export function latestTurn(agent: Agent): number {
-  return agent.session.snapshotEvents().reduce(
-    (maximum, event) => Math.max(maximum, eventTurn(event)),
-    0,
-  )
 }
 
 export function ensureState(runtime: Runtime, agent: Agent): AgentState {
@@ -73,15 +63,12 @@ export function ensureState(runtime: Runtime, agent: Agent): AgentState {
   if (existing !== undefined) return existing
   const created: AgentState = {
     agent,
-    progressive: createProgressiveState(
-      buildCatalog([], runtime.config.groups, runtime.config.charactersPerToken),
-      latestTurn(agent),
-    ),
+    catalog: buildCatalog([], runtime.config.groups, runtime.config.charactersPerToken),
     discovered: new Set(),
-    catalogListed: false,
+    directCallable: new Set(),
     restriction: undefined,
-    restrictableNames: new Set(),
-    eagerNames: new Set(),
+    injected: undefined,
+    injectedNames: new Set(),
     stableNames: undefined,
     stableCandidates: undefined,
     patterns: [...runtime.config.alwaysVisible],
@@ -103,7 +90,7 @@ export function ensureState(runtime: Runtime, agent: Agent): AgentState {
 
 export function discoverGroups(state: AgentState, groups: readonly string[]): void {
   for (const groupId of groups) {
-    const group = state.progressive.catalog.groups.get(groupId)
+    const group = state.catalog.groups.get(groupId)
     if (group === undefined) continue
     for (const tool of group.tools) state.discovered.add(tool.name)
   }
@@ -113,20 +100,17 @@ export function applySkillBinding(
   runtime: Runtime,
   state: AgentState,
   argumentsValue: unknown,
-  turn: number,
 ): void {
   const skillName = skillNameFromArguments(argumentsValue)
   if (skillName === undefined) return
   const groups = runtime.skillBindings.get(skillName)
   if (groups === undefined) return
-  if (runtime.config.mode === 'stable-proxy') {
-    runtime.discoverGroups(state, groups)
-    for (const groupId of groups) {
-      const group = state.progressive.catalog.groups.get(groupId)
-      if (group === undefined) continue
-      for (const tool of group.tools) state.skillGranted.add(tool.name)
-    }
-  } else activateGroups(state.progressive, groups, turn, runtime.config)
+  runtime.discoverGroups(state, groups)
+  for (const groupId of groups) {
+    const group = state.catalog.groups.get(groupId)
+    if (group === undefined) continue
+    for (const tool of group.tools) state.skillGranted.add(tool.name)
+  }
 }
 
 /**
@@ -137,12 +121,10 @@ export function restoreFromEvents(runtime: Runtime, state: AgentState): void {
   const config = runtime.config
   const calls = new Map<string, LoggedCall>()
   for (const event of state.agent.session.snapshotEvents()) {
-    state.progressive.currentTurn = Math.max(state.progressive.currentTurn, eventTurn(event))
     if (event.type === 'tool/call') {
       calls.set(String(event.data.callId), {
         name: event.data.name,
         arguments: event.data.arguments,
-        turn: event.data.turn,
       })
       continue
     }
@@ -152,28 +134,17 @@ export function restoreFromEvents(runtime: Runtime, state: AgentState): void {
       const call = calls.get(result.callId)
       if (call === undefined) continue
       if (call.name === config.toolName) {
-        if (config.mode === 'stable-proxy') {
-          const meta = isRecord(event.data.meta) ? event.data.meta : undefined
-          const fromMeta = meta === undefined ? undefined : discoveredFromSearchValue(meta)
-          for (const name of fromMeta ?? discoveredFromSearchValue(result.value) ?? []) {
-            state.discovered.add(name)
-          }
-          if (statusFromSearchValue(meta) || statusFromSearchValue(result.value)) {
-            state.catalogListed = true
-          }
-        } else {
-          const snapshot = isRecord(event.data.meta)
-            ? snapshotFromSearchValue({ protocol: event.data.meta.protocol, state: event.data.meta.state })
-            : undefined
-          const fallback = snapshotFromSearchValue(result.value)
-          if (snapshot !== undefined || fallback !== undefined) {
-            restoreSnapshot(state.progressive, snapshot ?? fallback!)
-          }
+        const meta = isRecord(event.data.meta) ? event.data.meta : undefined
+        const fromMeta = meta === undefined ? undefined : discoveredFromSearchValue(meta)
+        for (const name of fromMeta ?? discoveredFromSearchValue(result.value) ?? []) {
+          state.discovered.add(name)
+        }
+        const directFromMeta = meta === undefined ? undefined : directCallableFromSearchValue(meta)
+        for (const name of directFromMeta ?? directCallableFromSearchValue(result.value) ?? []) {
+          state.directCallable.add(name)
         }
       } else if (call.name === 'skill') {
-        applySkillBinding(runtime, state, call.arguments, call.turn)
-      } else if (config.mode === 'dynamic') {
-        touchTool(state.progressive, call.name, call.turn)
+        applySkillBinding(runtime, state, call.arguments)
       }
       continue
     }
@@ -184,19 +155,14 @@ export function restoreFromEvents(runtime: Runtime, state: AgentState): void {
       // value, so the compact plain-text render cannot be parsed back.
       const meta = isRecord(nested.meta) ? nested.meta : undefined
       const value = textContentValue(nested.content)
-      if (config.mode === 'stable-proxy') {
-        const fromMeta = meta === undefined ? undefined : discoveredFromSearchValue(meta)
-        for (const name of fromMeta ?? discoveredFromSearchValue(value) ?? []) state.discovered.add(name)
-        if (statusFromSearchValue(meta) || statusFromSearchValue(value)) state.catalogListed = true
-      } else {
-        const snapshot = meta === undefined ? undefined : snapshotFromSearchValue({ protocol: meta.protocol, state: meta.state })
-        const fallback = snapshotFromSearchValue(value)
-        if (snapshot !== undefined || fallback !== undefined) restoreSnapshot(state.progressive, snapshot ?? fallback!)
+      const fromMeta = meta === undefined ? undefined : discoveredFromSearchValue(meta)
+      for (const name of fromMeta ?? discoveredFromSearchValue(value) ?? []) state.discovered.add(name)
+      const directFromMeta = meta === undefined ? undefined : directCallableFromSearchValue(meta)
+      for (const name of directFromMeta ?? directCallableFromSearchValue(value) ?? []) {
+        state.directCallable.add(name)
       }
     } else if (nested.name === 'skill') {
-      applySkillBinding(runtime, state, nested.arguments, eventTurn(event))
-    } else if (config.mode === 'dynamic') {
-      touchTool(state.progressive, nested.name, eventTurn(event))
+      applySkillBinding(runtime, state, nested.arguments)
     }
   }
 }

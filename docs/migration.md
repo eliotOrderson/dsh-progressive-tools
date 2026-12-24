@@ -1,5 +1,50 @@
 # Upgrade guide
 
+## Unreleased
+
+This release changes the configuration shape and removes the old dynamic mode.
+It adds support for DSH `0.3.0-rc.5` while retaining `0.3.0-rc.4`. Both host
+releases use the same bundled host patch, and the plugin's `engines.dsh` and
+core peer ranges cover both.
+
+- `mode` is now an array of one or both modes. The default is
+  `[stable-proxy, native-call]`, which enables direct calls and keeps the
+  dispatcher available; together these modes reproduce the previous hybrid
+  behavior. The earlier `hybrid` and `direct-calls` names are rejected. A
+  configuration without a mode uses that default. To keep the dispatcher-only
+  behavior from 0.12.1, set `mode: [stable-proxy]`.
+- `mode: dynamic` and its activation, eviction, and retention options
+  (`activationGroupLimit`, `maxActiveGroups`, `maxActiveToolTokens`,
+  `retentionTurns`) are removed. Choose a mode set from the two remaining
+  modes. Old v1
+  activation snapshots are no longer replayed.
+- Existing sessions can still restore their recorded discovery state, but
+  earlier releases did not record direct-call grants. After enabling
+  `native-call` in the mode set, search a tool again before calling it directly.
+  Skill grants are restored from the Skill calls recorded in the session.
+- `requireDiscovery: false` works in every mode because `native-call` retains
+  the dispatcher. `legacyResults: true` remains valid only with
+  `mode: [stable-proxy]`; using it with a mode set that includes `native-call`
+  fails configuration with a message that names the fallback mode.
+- `tool_search` now takes only the required `query` and the optional
+  `tool_schema` and `family` switches. The `reload`, `action`, and `max_results`
+  parameters are removed; search uses the configured `maxResults` (default 2).
+  The `status` listing and `statusGrantsDiscovery` option are removed; the
+  system prompt name list and family rows cover browsing. Use
+  `tool_schema: true` to force a full definition and include parameter
+  descriptions, and `family: true` to include family rows and their marker
+  legend. Both default to false. Search result envelopes keep
+  `action: 'search'` for compatibility.
+
+Direct calls require the host `ToolsService.setInjected` API. The first load on
+an unpatched host applies the bundled host patch and requires a restart;
+read-only installations can set `autoPatchHost: false` and apply the patch
+explicitly. `mode: [stable-proxy]` does not need that API.
+
+Both patch paths keep the original files in a hidden
+`.stable-direct-backup-*` directory inside the patched package and report that
+path. Copy those files back and restart DSH to roll back the host patch.
+
 ## Upgrade to 0.12.1
 
 Reinstall from the new release asset, or `link:` the 0.12.1 checkout, and
@@ -87,10 +132,11 @@ session discovery records still replay; only the composition identity moved.
 
 ### Search output
 
-The model-facing search body is compact plain text; the canonical value stays
-JSON for programs and resume. Plain-text records cannot be parsed as JSON, so
-resume state comes from presentation metadata, including nested
-`tool/ptc-dispatch` metadata.
+The model-facing search body is compact plain text with flat `path: type` rows
+for nested parameters and no JSON schema. The canonical value stays JSON for
+programs and resume. Plain-text records cannot be parsed as JSON, so resume
+state comes from presentation metadata, including nested `tool/ptc-dispatch`
+metadata.
 
 ### Default direct surface
 

@@ -6,6 +6,76 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Native-call behavior in the default mode set (`mode: [stable-proxy, native-call]`):
+  `tool_search` loads a full definition and the model calls that tool directly on
+  the next step while the model-visible tool declarations stay unchanged. The
+  system prompt lists deferred tool names without loading their schemas, and
+  the mode set keeps `tool_dispatch` alongside direct calls. Name-only siblings
+  still need an exact-name search before direct calls, and direct-callable names
+  restore from session metadata. This path requires a host exposing
+  `ToolsService.setInjected`; the version-neutral patch is in
+  `patches/@deepseek-ai__dsh-tools.stable-direct.patch`.
+- A pure-Node host patch helper (`pnpm run patch:host`) that locates the
+  installed host through `--root`, `DSH_ROOT`, `DSH_INSTALL_DIR`,
+  `@deepseek-ai/dsh` module resolution, or the legacy `$DSH_HOME` (default
+  `~/.dsh`) profile shared layer, validates the exact DSH/dsh-tools version
+  pair, backs up the
+  patched files, applies the unified diff with the `diff` library, and verifies
+  it. No external `patch` command or Windows PATH probing is required.
+  `--dry-run`, `--root`, and `--force` are available.
+- Load-time host patching (`autoPatchHost`, default true): when direct calls
+  need `ToolsService.setInjected` and the running host lacks it, the plugin
+  applies the bundled host patch and requires a DSH restart. No separate patch
+  download or terminal command is needed. Set `autoPatchHost: false` to keep
+  the host files untouched and use the manual helper. Runtime discovery uses
+  DSH's profile `installAnchor`, so a fresh global or local install on Linux,
+  macOS, or Windows requires neither `DSH_ROOT` nor a shared
+  `profiles/node_modules` layer. `DSH_ROOT` remains an override; module
+  resolution, `DSH_INSTALL_DIR`, and the legacy shared layer are fallbacks.
+
+### Changed
+
+- The plugin supports DSH `0.3.0-rc.4` and `0.3.0-rc.5` through `engines.dsh`
+  and matching core peer ranges; development dependencies use `0.3.0-rc.5`.
+  The version-neutral host patch target table covers both releases; an
+  unknown version pair fails unless `--force` selects the latest known patch.
+- **Breaking:** `mode` is now an array of one or both supported modes, defaulting
+  to `[stable-proxy, native-call]`; both enabled together reproduce the previous
+  hybrid behavior. Scalar mode strings and the earlier `hybrid` and
+  `direct-calls` names are rejected. `mode: [stable-proxy]` remains the
+  dispatcher-only fallback with `tool_dispatch` and the capability summary as
+  its only route.
+- **Breaking:** `mode: dynamic` and its runtime, state, and tests are removed.
+  The dynamic-only `activationGroupLimit`, `maxActiveGroups`,
+  `maxActiveToolTokens`, and `retentionTurns` options are removed, and old v1
+  activation snapshots are no longer replayed.
+- `legacyResults: true` fails configuration when the mode set includes
+  `native-call`; use `mode: [stable-proxy]` for that output envelope.
+  `requireDiscovery: false` now works in every mode because `native-call`
+  retains the dispatcher.
+- **Breaking:** `tool_search` now accepts only the required `query` plus the
+  optional `tool_schema` and `family` switches. The `action` parameter, the
+  `status` listing, the `max_results` parameter, and the `statusGrantsDiscovery`
+  option are removed; search uses the configured `maxResults`. Result values
+  keep `action: 'search'` for the existing v2/v3 envelopes. The system prompt
+  name list and family rows cover browsing.
+- Search results now flatten parameter structure into indented `path: type`
+  rows and never print a JSON schema. Parameter descriptions are opt-in via
+  `tool_schema: true`, which also forces a full definition when the match would
+  otherwise repeat; family rows are opt-in via `family: true`. Both default to
+  false.
+- The README contrasts the direct-call execution admission with DSH's native
+  `tool-addition` protocol.
+
+### Fixed
+
+- Repeated searches no longer duplicate entries in `directCallableTools`.
+- The `native-call` discovery prompt now leads with exact deferred names from
+  the system name list, falls back to capability keywords, and keeps only one
+  copy of the discovery policy.
+
 ## [0.12.1] - 2026-12-23
 
 ### Fixed
