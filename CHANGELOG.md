@@ -8,11 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The stable-direct host patch now carries contract version 2
-  (`stableDirectVersion`). An earlier patched host is refused instead of
-  silently using the old admission semantics; restore the original files from
-  its `.stable-direct-backup-*` directory, restart DSH, and apply the current
-  patch.
+- The stable-direct host patch now carries contract version 3
+  (`stableDirectVersion`). A host with the v1 or marker-2 patch is refused
+  instead of silently using the old admission semantics; restore the original
+  files from its `.stable-direct-backup-*` directory, restart DSH, and apply the
+  current patch.
 
 ### Fixed
 
@@ -26,7 +26,10 @@ All notable changes to this project are documented here. The format follows
   admission is granted, so per-Agent registries mounted in an ancestor scope
   (including provider-gated web tools) can be called directly or dispatched
   after discovery. The host patch stores resolved definitions rather than
-  resolving names later through ancestor scopes.
+  resolving names later through ancestor scopes. The plugin refreshes stored
+  definitions when a catalog rebuild changes the same name's definition and
+  ignores names the host did not resolve, so a silent host failure is retried
+  instead of being recorded as admitted.
 
 ## [0.13.0] - 2026-12-24
 

@@ -34,7 +34,7 @@ export interface AgentState {
   visibleNames: ReadonlySet<string> | undefined
   /** Disposer for the host-side hidden execution admission set. */
   injected: (() => void) | undefined
-  /** Names supplied to the host's hidden execution admission set. */
+  /** Names the host reported as resolved into its hidden execution admission set. */
   injectedNames: ReadonlySet<string>
   /** Definitions the host currently holds for those names. */
   injectedTools: ReadonlyMap<string, ToolDefinition> | undefined

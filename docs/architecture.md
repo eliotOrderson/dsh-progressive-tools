@@ -212,14 +212,17 @@ search result.
 
 The host contract is `ToolsService.setInjected(agent, names)`. The plugin lifts
 its stable restriction while syncing, so the host resolves each name from the
-Agent's current view and stores the definition; `ToolsService.execute()` returns
-that definition when the step did not declare it. This includes per-Agent
-registries mounted in an ancestor scope, not only the global registry. The
-returned disposer clears the stored definitions only when no newer set replaced
-them. The plugin syncs the set after a successful search or Skill result, during
-agent preparation, and clears it on agent disposal or plugin unload. It keeps
-only names that are currently direct-callable, catalog members, and not
-disabled.
+Agent's current view, stores the definition, and reports the resolved names on
+the returned disposer; `ToolsService.execute()` returns that definition when the
+step did not declare it. This includes per-Agent registries mounted in an
+ancestor scope, not only the global registry. The returned disposer clears the
+stored definitions only when no newer set replaced them. The plugin syncs the
+set after a successful search or Skill result, during agent preparation, and
+clears it on agent disposal or plugin unload. It keeps only names that are
+currently direct-callable, catalog members, not disabled, and actually resolved
+by the host. A catalog rebuild refreshes the stored definitions when a name's
+definition identity changes, without re-injecting equivalent objects on every
+prepare.
 
 The routing guard admits a loaded direct-call grant after the ordinary
 pre-execute policy; disabled names remain rejected. Same-step discovery and a

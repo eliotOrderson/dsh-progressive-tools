@@ -214,7 +214,7 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
   state.restrictionAllow = allow
 }
 
-export function syncInjected(runtime: Runtime, state: AgentState): void {
+export function syncInjected(runtime: Runtime, state: AgentState, refreshDefinitions = false): void {
   if (!runtime.config.mode.includes('native-call') || state.ptcRoot) {
     clearInjected(state)
     return
@@ -227,6 +227,8 @@ export function syncInjected(runtime: Runtime, state: AgentState): void {
   for (const name of [...state.directCallable, ...state.skillGranted]) {
     if (classifyToolTarget(state, name) === 'deferred') desired.add(name)
   }
+  const namesChanged = !sameMembers(state.injectedNames, desired)
+  if (!namesChanged && !refreshDefinitions) return
   const current = withUnrestrictedView(runtime, state, () => {
     const definitions = new Map<string, ToolDefinition>()
     for (const name of desired) {
@@ -235,16 +237,17 @@ export function syncInjected(runtime: Runtime, state: AgentState): void {
     }
     return definitions
   })
-  const sameDefinitions = state.injectedTools !== undefined
+  if (!namesChanged && state.injectedTools !== undefined
     && current.size === state.injectedTools.size
-    && [...current].every(([name, definition]) => state.injectedTools?.get(name) === definition)
-  if (sameMembers(state.injectedNames, desired) && sameDefinitions) return
+    && [...current].every(([name, definition]) => state.injectedTools?.get(name) === definition)) return
   clearInjected(state)
   if (desired.size === 0) return
-  state.injected = withUnrestrictedView(runtime, state, () =>
+  const disposer = withUnrestrictedView(runtime, state, () =>
     setInjected(state.agent, [...desired].sort()))
-  state.injectedNames = desired
-  state.injectedTools = current
+  state.injected = disposer
+  const resolved = new Set(disposer.resolved ?? [])
+  state.injectedNames = resolved
+  state.injectedTools = new Map([...current].filter(([name]) => resolved.has(name)))
 }
 
 export function clearInjected(state: AgentState): void {
@@ -293,6 +296,6 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
   if (rebuilt || state.restriction === undefined) {
     installStableRestriction(runtime, state)
   }
-  syncInjected(runtime, state)
+  syncInjected(runtime, state, rebuilt)
   return state
 }

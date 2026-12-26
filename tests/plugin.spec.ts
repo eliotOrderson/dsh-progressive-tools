@@ -78,12 +78,14 @@ async function setup(
   overrides: ProgressiveConfig = {},
   capture?: (config: ProgressiveConfig) => void,
   beforeAgent?: (ctx: Context) => void,
+  beforePlugin?: (ctx: Context) => void,
 ) {
   const ctx = new Context()
   await mountCore(ctx)
   for (const name of ['browser_open', 'browser_click', 'db_query', 'skill', 'ask_user_question']) {
     ctx.tools.register(tool(name))
   }
+  beforePlugin?.(ctx)
   const plugin = ctx.plugin(capture === undefined
     ? ProgressiveTools
     : {
@@ -561,6 +563,51 @@ describe('progressive tools plugin', () => {
     const second = await execute(ctx, agent, 'replaced_tool', {}, 'replace-v2')
     expect(second.isError).toBe(false)
     expect(second.content).toEqual([{ type: 'text', text: 'v2' }])
+  })
+
+  it('does not re-inject equivalent fresh definitions on every prepare', async () => {
+    let calls = 0
+    const fresh = () => tool('fresh_tool')
+    const registry = {
+      get: (name: string) => name === 'fresh_tool' ? fresh() : undefined,
+      getAll: () => [fresh()],
+    }
+    const { agent, ctx } = await setup(undefined, { mode: ['native-call'] }, undefined, context => {
+      context.tools.include(registry)
+    }, context => {
+      const original = context.tools.setInjected.bind(context.tools)
+      context.tools.setInjected = (target, names) => {
+        calls += 1
+        return original(target, names)
+      }
+    })
+
+    await assemble(ctx, agent)
+    const search = await execute(ctx, agent, 'tool_search', { query: 'fresh_tool' }, 'fresh-search')
+    expect(search.isError).toBe(false)
+    const afterSearch = calls
+    expect(afterSearch).toBeGreaterThan(0)
+    expect((await execute(ctx, agent, 'fresh_tool', {}, 'fresh-direct-1')).isError).toBe(false)
+    await assemble(ctx, agent)
+    expect(calls).toBe(afterSearch)
+  })
+
+  it('denies a direct call when the host reports the injected name as unresolved', async () => {
+    const { agent, ctx } = await setup(undefined, { mode: ['native-call'] }, undefined, undefined, context => {
+      const original = context.tools.setInjected.bind(context.tools)
+      context.tools.setInjected = (target, names) => {
+        const dispose = original(target, names)
+        Object.defineProperty(dispose, 'resolved', { value: [], configurable: true })
+        return dispose
+      }
+    })
+
+    await assemble(ctx, agent)
+    const search = await execute(ctx, agent, 'tool_search', { query: 'browser_open' }, 'unresolved-search')
+    expect(search.isError).toBe(false)
+    const denied = await execute(ctx, agent, 'browser_open', {}, 'unresolved-direct')
+    expect(denied.isError).toBe(true)
+    expect(denied.isError ? denied.error.message : '').toContain('not available on this agent')
   })
 
   it('restores direct-callable names from search metadata', async () => {
@@ -1586,10 +1633,10 @@ describe('progressive tools plugin', () => {
       .rejects.toThrow(/setInjected/)
   })
 
-  it('rejects a host that exposes setInjected without the current admission contract', async () => {
+  it('rejects a host with the marker-2 admission contract', async () => {
     const ctx = new Context()
     await mountCore(ctx)
-    Object.defineProperty(ctx.tools, 'stableDirectVersion', { value: undefined, configurable: true })
+    Object.defineProperty(ctx.tools, 'stableDirectVersion', { value: 2, configurable: true })
     await expect(ctx.plugin(ProgressiveTools, { mode: ['native-call'], autoPatchHost: false }))
       .rejects.toThrow(/current ToolsService\.setInjected admission contract/)
   })

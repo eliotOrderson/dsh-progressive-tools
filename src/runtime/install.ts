@@ -26,8 +26,10 @@ import { applyHostPatch, type HostPatchResult } from './host-patch.js'
 import { registerTools } from './registration.js'
 import { ownScopedNames, resolveAgentTool } from './restriction.js'
 
+type InjectedDisposer = (() => void) & { readonly resolved?: readonly string[] }
+
 interface InjectableTools {
-  setInjected?: (agent: Agent, names: readonly string[]) => () => void
+  setInjected?: (agent: Agent, names: readonly string[]) => InjectedDisposer
   stableDirectVersion?: number
 }
 
@@ -72,14 +74,14 @@ export interface Runtime {
   readonly readSessionOverrides: (agent: Agent) => SessionToolOverrides
   readonly discoverGroups: (state: AgentState, groups: readonly string[]) => void
   readonly applySkillBinding: (state: AgentState, argumentsValue: unknown) => void
-  readonly setInjected: ((agent: Agent, names: readonly string[]) => () => void) | undefined
+  readonly setInjected: ((agent: Agent, names: readonly string[]) => InjectedDisposer) | undefined
 }
 
 export function install(ctx: Context, input: Config): void {
   const config = resolveConfig(input)
   const tools = ctx.tools as unknown as InjectableTools
   const setInjected = tools.setInjected
-  const hasCurrentAdmission = typeof setInjected === 'function' && tools.stableDirectVersion === 2
+  const hasCurrentAdmission = typeof setInjected === 'function' && tools.stableDirectVersion === 3
   if (config.mode.includes('native-call') && !hasCurrentAdmission) {
     if (config.autoPatchHost) {
       const installAnchor = profileInstallAnchor(ctx)

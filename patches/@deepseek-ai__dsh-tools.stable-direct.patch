@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index 0c1a7c5..d02d069 100644
+index 0c1a7c5..cd75cd5 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -443,6 +443,10 @@ var ToolsService = class extends Service {
@@ -9,7 +9,7 @@ index 0c1a7c5..d02d069 100644
 +	/** Exact names an Agent may execute without a ToolStep declaration. */
 +	injected = /* @__PURE__ */ new WeakMap();
 +	/** Version of the injected-definition admission contract. */
-+	stableDirectVersion = 2;
++	stableDirectVersion = 3;
  	/** Roots that already include the registrations, which serve every scope that selects them. */
  	includedRoots = /* @__PURE__ */ new WeakSet();
  	/** Registered tools with guidance by section name; their registrations render the shared section. */
@@ -25,7 +25,7 @@ index 0c1a7c5..d02d069 100644
  			},
  			reject: (exec) => {
  				if (this.callRoot(() => root.get(exec.name, exec.agent)) !== void 0) return void 0;
-@@ -839,6 +846,33 @@ var ToolsService = class extends Service {
+@@ -839,6 +846,35 @@ var ToolsService = class extends Service {
  		}));
  	}
  	/**
@@ -42,9 +42,11 @@ index 0c1a7c5..d02d069 100644
 +			if (definition !== void 0) entries.set(name, definition);
 +		}
 +		this.injected.set(agent, entries);
-+		return () => {
++		const dispose = () => {
 +			if (this.injected.get(agent) === entries) this.injected.delete(agent);
 +		};
++		dispose.resolved = [...entries.keys()];
++		return dispose;
 +	}
 +	/**
 +	* Resolve an injected tool that the Agent's own root hides.
@@ -60,27 +62,29 @@ index 0c1a7c5..d02d069 100644
  	* @param guard - evaluated after extensible pre-execute policy by the shared pipeline.
  	* @returns the effect disposer that removes this guard.
 diff --git a/lib/types/index.d.ts b/lib/types/index.d.ts
-index 13ed2ea..56a4f51 100644
+index 13ed2ea..c46f059 100644
 --- a/lib/types/index.d.ts
 +++ b/lib/types/index.d.ts
-@@ -249,6 +249,15 @@ export declare class ToolsService extends Service implements ToolRegistry {
+@@ -249,6 +249,17 @@ export declare class ToolsService extends Service implements ToolRegistry {
       * @throws ToolRegistryUnavailableError when the Agent's selected root is missing or unloaded.
       */
      execute(input: ToolBatchInput): Promise<ToolBatchResult>;
 +    /** Version of the injected-definition admission contract. */
-+    readonly stableDirectVersion: 2;
++    readonly stableDirectVersion: 3;
 +    /**
 +     * Replace the tools an Agent may execute without a ToolStep declaration.
 +     * @param agent - the Agent whose execution admission is extended.
 +     * @param names - exact tool names resolved from the Agent's current view.
 +     * @returns a disposer that clears the set.
 +     */
-+    setInjected(agent: ScopeKey, names: readonly string[]): () => void;
++    setInjected(agent: ScopeKey, names: readonly string[]): (() => void) & {
++        readonly resolved: readonly string[];
++    };
      /**
       * Register a monotonic denial in the calling scope.
       * @param guard - evaluated after extensible pre-execute policy by the shared pipeline.
 diff --git a/src/index.ts b/src/index.ts
-index 4cb7d36..4f3bc4e 100644
+index 4cb7d36..281779c 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -130,6 +130,10 @@ export class ToolsService extends Service implements ToolRegistry {
@@ -90,7 +94,7 @@ index 4cb7d36..4f3bc4e 100644
 +  /** Exact names an Agent may execute without a ToolStep declaration. */
 +  private readonly injected = new WeakMap<ScopeKey, Map<string, ToolDefinition>>()
 +  /** Version of the injected-definition admission contract. */
-+  readonly stableDirectVersion = 2
++  readonly stableDirectVersion = 3
    /** Roots that already include the registrations, which serve every scope that selects them. */
    private readonly includedRoots = new WeakSet<ToolRegistry>()
    /** Registered tools with guidance by section name; their registrations render the shared section. */
@@ -109,7 +113,7 @@ index 4cb7d36..4f3bc4e 100644
        },
        reject: (exec) => {
          // Only a registered tool the root does not offer directly, such as a program binding, is refused.
-@@ -575,6 +585,35 @@ export class ToolsService extends Service implements ToolRegistry {
+@@ -575,6 +585,36 @@ export class ToolsService extends Service implements ToolRegistry {
      return executeToolBatch(input, pipeline)
    }
 
@@ -120,16 +124,17 @@ index 4cb7d36..4f3bc4e 100644
 +   * @param names - exact tool names resolved from the Agent's current view.
 +   * @returns a disposer that clears the set.
 +   */
-+  setInjected(agent: ScopeKey, names: readonly string[]): () => void {
++  setInjected(agent: ScopeKey, names: readonly string[]): (() => void) & { readonly resolved: readonly string[] } {
 +    const entries = new Map<string, ToolDefinition>()
 +    for (const name of names) {
 +      const definition = this.get(name, agent)
 +      if (definition !== undefined) entries.set(name, definition)
 +    }
 +    this.injected.set(agent, entries)
-+    return () => {
++    const dispose = () => {
 +      if (this.injected.get(agent) === entries) this.injected.delete(agent)
 +    }
++    return Object.assign(dispose, { resolved: [...entries.keys()] })
 +  }
 +
 +  /**

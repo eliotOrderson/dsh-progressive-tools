@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyPatch, parsePatch } from 'diff'
 import { describe, expect, it } from 'vitest'
 import { locateHost, SUPPORTED_PATCH_VERSIONS } from '../src/runtime/host-patch.js'
 import { createTemporaryHost } from './support/host-package.js'
@@ -42,6 +43,19 @@ function run(args: string[], env: NodeJS.ProcessEnv = {}): string {
   })
 }
 
+
+function applyFixturePatch(host: ReturnType<typeof createTemporaryHost>, fixture: string): void {
+  const patch = parsePatch(read(join(root, 'tests', 'fixtures', fixture)))
+  for (const file of patch) {
+    const name = file.newFileName ?? file.oldFileName
+    if (name === undefined) throw new Error('fixture patch has an unnamed file')
+    const target = join(host.tools, name.replace(/^[ab]\//, ''))
+    const next = applyPatch(read(target), file, { fuzzFactor: 0 })
+    if (next === false) throw new Error(`could not apply fixture patch: ${name}`)
+    writeFileSync(target, next)
+  }
+}
+
 describe('host patch helper', () => {
   it('applies and verifies a patch without an external patch command', () => {
     const host = createTemporaryHost()
@@ -57,14 +71,50 @@ describe('host patch helper', () => {
       expect(read(join(host.tools, 'lib', 'index.js'))).toContain('setInjected')
       expect(read(join(host.tools, 'lib', 'types', 'index.d.ts'))).toContain('setInjected')
       expect(read(join(host.tools, 'src', 'index.ts'))).toContain('setInjected')
-      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('stableDirectVersion')
-      expect(read(join(host.tools, 'lib', 'types', 'index.d.ts'))).toContain('stableDirectVersion')
-      expect(read(join(host.tools, 'src', 'index.ts'))).toContain('stableDirectVersion')
+      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('stableDirectVersion = 3')
+      expect(read(join(host.tools, 'lib', 'types', 'index.d.ts'))).toContain('readonly stableDirectVersion: 3')
+      expect(read(join(host.tools, 'src', 'index.ts'))).toContain('readonly stableDirectVersion = 3')
+      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('dispose.resolved')
+      expect(read(join(host.tools, 'lib', 'types', 'index.d.ts'))).toContain('readonly resolved')
+      expect(read(join(host.tools, 'src', 'index.ts'))).toContain('resolved: [...entries.keys()]')
       expect(readdirSync(host.tools).some(name => name.startsWith('.stable-direct-backup-'))).toBe(true)
 
       const again = run(['--root', host.root])
       expect(again).toContain('Host patch is already applied.')
       expect(existsSync(join(host.tools, 'lib', 'index.js'))).toBe(true)
+    } finally {
+      rmSync(host.root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a host carrying the v1 patch and points to the backup', () => {
+    const host = createTemporaryHost()
+    try {
+      applyFixturePatch(host, 'stable-direct-v1.patch')
+      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('setInjected')
+      expect(read(join(host.tools, 'lib', 'index.js'))).not.toContain('stableDirectVersion')
+
+      expect(() => run(['--root', host.root])).toThrow(/does not apply cleanly/)
+      expect(() => run(['--root', host.root])).toThrow(/copy the original files back/)
+      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('setInjected')
+      expect(read(join(host.tools, 'lib', 'index.js'))).not.toContain('stableDirectVersion')
+    } finally {
+      rmSync(host.root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a host carrying the marker-2 patch and points to the backup', () => {
+    const host = createTemporaryHost()
+    try {
+      applyFixturePatch(host, 'stable-direct-v2.patch')
+      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('stableDirectVersion = 2')
+      expect(read(join(host.tools, 'lib', 'index.js'))).not.toContain('stableDirectVersion = 3')
+      expect(read(join(host.tools, 'lib', 'index.js'))).not.toContain('dispose.resolved')
+
+      expect(() => run(['--root', host.root])).toThrow(/does not apply cleanly/)
+      expect(() => run(['--root', host.root])).toThrow(/copy the original files back/)
+      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('stableDirectVersion')
+      expect(read(join(host.tools, 'lib', 'index.js'))).not.toContain('dispose.resolved')
     } finally {
       rmSync(host.root, { recursive: true, force: true })
     }

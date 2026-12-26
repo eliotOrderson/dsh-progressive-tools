@@ -145,7 +145,9 @@ function registerStableTools(runtime: Runtime): void {
     if (target === 'deferred') {
       if (runtime.config.mode.includes('native-call')
         && (state.directCallable.has(execution.name) || state.skillGranted.has(execution.name))) {
-        return undefined
+        return state.injectedNames.has(execution.name)
+          ? undefined
+          : `tool ${JSON.stringify(execution.name)} is not available on this agent`
       }
       return runtime.config.mode.includes('native-call')
         ? `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} to load its definition, then call it directly or dispatch it with ${runtime.config.dispatchToolName}`
