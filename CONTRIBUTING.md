@@ -5,7 +5,7 @@ agents must also follow [AGENTS.md](./AGENTS.md).
 
 ## Development setup
 
-- Node.js `^24.22.3` or `>=26.13.1`, pnpm 11.
+Use the Node.js and pnpm versions declared in `package.json`.
 
 ```sh
 pnpm install
@@ -13,13 +13,10 @@ pnpm run check          # typecheck, lint, tests, build, client check, publint
 pnpm peers check
 ```
 
-`client.js` is bundled from the ES modules in `src/ui/` by
-`scripts/build-client.mjs` (esbuild, CommonJS factory, React kept external).
-Edit those modules and run `pnpm run build:client`; `pnpm run check` runs
-`check:client`, which fails when the committed artifact is stale. Surface
-selection and tool classification live in `src/shared/`. The host uses both; the
-page imports the shared surface rules and renders the host's group metadata.
-Change those rules there rather than adding a second copy to the page.
+For page changes, edit `src/ui/` and run `pnpm run build:client`; `pnpm run check`
+fails when the committed `client.js` is stale. Surface selection and tool
+classification live in `src/shared/`; change them there rather than adding a
+second copy to the page.
 
 Run `pnpm run check` before finishing. For changes that can affect the request
 prefix, also measure a real session with `pnpm run cache-report <session-id>`
@@ -35,6 +32,10 @@ and compare steps with and without a `request/header` change.
 - Keep the tool-surface restriction and execution routing aligned. Any newly
   deferred path must be covered by the monotonic routing guard and an
   end-to-end request test.
+- Route target availability through `classifyToolTarget` and cover host
+  admission changes through the real `dsh-tool-web` per-Agent registry in
+  `tests/tool-web.spec.ts`; a hand-written root registry missed the
+  preset-scope resolution bug.
 - Add tests for behavior changes, including resume and unload paths. An
   explanation is not evidence; keep a failing request, assertion, or
   reproducible scenario a maintainer can inspect.
@@ -42,9 +43,7 @@ and compare steps with and without a `request/header` change.
   `docs/requirements.md`, `docs/configuration.md`, `docs/architecture.md`, and
   `CHANGELOG.md` in the same change. Keep both README languages in sync.
 - Comments and docs explain intent and constraints, not restatements of code.
-- Do not add runtime dependencies without discussion; the plugin depends only on
-  the DSH peer packages, the schemastery validator, and the small pure-Node
-  `diff` package used by the bundled host-patch helper.
+- Do not add runtime dependencies without discussion.
 - Use Conventional Commit subjects and keep commits focused. Do not add
   attribution footers.
 

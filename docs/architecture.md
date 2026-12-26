@@ -28,8 +28,7 @@ effects for cleanup.
 
 Direct calls, enabled by default because the default mode set includes
 `native-call`, additionally use
-`ToolsService.setInjected` from the host patch recorded in the
-[stable native-call plan](./plans/stable-native-call.md).
+`ToolsService.setInjected` from the bundled host patch.
 The stock `0.3.0-rc.4` and `0.3.0-rc.5` hosts do not expose this API. When
 direct calls need
 it, the plugin applies the bundled patch at load to the DSH package named by
@@ -163,8 +162,9 @@ optional JSON object in `arguments` (omitted means `{}`). A disabled name is not
 a member of the catalog, so the membership check rejects it before any pipeline
 work; an already visible fixed or agent-scope name is not subject to the list.
 A call wrapped as `{"tool": "tool_dispatch", "arguments": {...}}` is unwrapped
-before resolution. Resolution walks the agent view, then each ancestor scope
-(where agent presets mount most tool plugins), then the global registry.
+before resolution. Resolution lifts the plugin's stable restriction and reads
+the Agent's current view, which includes per-Agent registries mounted in
+ancestor scopes as well as the global registry.
 
 The dispatcher preserves the agent, `rootCallId`, signal, and arguments, then
 calls `ctx.tools.execute(real tool, parent = dispatcher token)`. The target
@@ -210,21 +210,23 @@ admission, not DSH's native `tool-addition` protocol. `ToolStep.capture()` and
 list stays byte-stable; the loaded schema appears only in the append-only
 search result.
 
-The host contract is `ToolsService.setInjected(agent, names)`. The host stores
-the exact per-agent set and lets `ToolsService.execute()` resolve an injected
-name when the step did not declare it. A name hidden by the agent's restriction
-resolves through the agent's ancestor scopes and then the global scope. The
-returned disposer clears the set only when no newer set replaced it. The plugin
-syncs the set after a successful search or Skill result, during agent
-preparation, and clears it on agent disposal or plugin unload. It keeps only
-names that are currently direct-callable, catalog members, and not disabled.
+The host contract is `ToolsService.setInjected(agent, names)`. The plugin lifts
+its stable restriction while syncing, so the host resolves each name from the
+Agent's current view and stores the definition; `ToolsService.execute()` returns
+that definition when the step did not declare it. This includes per-Agent
+registries mounted in an ancestor scope, not only the global registry. The
+returned disposer clears the stored definitions only when no newer set replaced
+them. The plugin syncs the set after a successful search or Skill result, during
+agent preparation, and clears it on agent disposal or plugin unload. It keeps
+only names that are currently direct-callable, catalog members, and not
+disabled.
 
 The routing guard admits a loaded direct-call grant after the ordinary
 pre-execute policy; disabled names remain rejected. Same-step discovery and a
 direct call are unsupported because the step's declaration snapshot is fixed
 before the search executes. PTC root registries are unchanged and unsupported
-for direct calls. The patch and its verification coverage are recorded in the
-[stable native-call plan](./plans/stable-native-call.md).
+for direct calls. The host patch and its verification coverage live in
+`patches/` and `tests/host-patch.spec.ts`.
 
 ## Routing guard
 

@@ -1,11 +1,11 @@
 # Agent instructions
 
-Change, test, documentation, and release rules live in
-[CONTRIBUTING.md](./CONTRIBUTING.md); read them before changing behavior. Design
-constraints and invariants are in
-[docs/requirements.md](./docs/requirements.md) and
-[docs/architecture.md](./docs/architecture.md), and suite boundaries plus
-evidence limits are in [docs/testing.md](./docs/testing.md).
+- Before changing behavior, read [CONTRIBUTING.md](./CONTRIBUTING.md) and the
+  [requirements](./docs/requirements.md).
+- Before changing tool admission, prompt projection, or routing, read the
+  relevant [architecture](./docs/architecture.md) section.
+- Before relying on a fixture, coverage claim, or evidence limit, read
+  [docs/testing.md](./docs/testing.md).
 
 Do not weaken `tests/agent-loop.spec.ts` or the routing-guard tests to make a
 change pass: they are the prefix and bypass gates.

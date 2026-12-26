@@ -57,6 +57,9 @@ describe('host patch helper', () => {
       expect(read(join(host.tools, 'lib', 'index.js'))).toContain('setInjected')
       expect(read(join(host.tools, 'lib', 'types', 'index.d.ts'))).toContain('setInjected')
       expect(read(join(host.tools, 'src', 'index.ts'))).toContain('setInjected')
+      expect(read(join(host.tools, 'lib', 'index.js'))).toContain('stableDirectVersion')
+      expect(read(join(host.tools, 'lib', 'types', 'index.d.ts'))).toContain('stableDirectVersion')
+      expect(read(join(host.tools, 'src', 'index.ts'))).toContain('stableDirectVersion')
       expect(readdirSync(host.tools).some(name => name.startsWith('.stable-direct-backup-'))).toBe(true)
 
       const again = run(['--root', host.root])

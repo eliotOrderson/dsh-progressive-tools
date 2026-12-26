@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The stable-direct host patch now carries contract version 2
+  (`stableDirectVersion`). An earlier patched host is refused instead of
+  silently using the old admission semantics; restore the original files from
+  its `.stable-direct-backup-*` directory, restart DSH, and apply the current
+  patch.
+
 ### Fixed
 
 - Rebuild the deferred catalog when an Agent's visible tools change without a
@@ -14,6 +22,11 @@ All notable changes to this project are documented here. The format follows
   dispatch, and a previously granted direct call or stable name returns a clear
   unavailable error instead of failing later with an unknown-tool error; the
   tool becomes discoverable again when the Agent's registry makes it visible.
+- Resolve injected direct-call definitions from the Agent's current view when
+  admission is granted, so per-Agent registries mounted in an ancestor scope
+  (including provider-gated web tools) can be called directly or dispatched
+  after discovery. The host patch stores resolved definitions rather than
+  resolving names later through ancestor scopes.
 
 ## [0.13.0] - 2026-12-24
 

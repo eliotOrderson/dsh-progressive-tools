@@ -6,6 +6,7 @@
 
 import { randomBytes } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { buildCatalog } from '../catalog/build.js'
 import {
   directCallableFromSearchValue,
@@ -35,6 +36,8 @@ export interface AgentState {
   injected: (() => void) | undefined
   /** Names supplied to the host's hidden execution admission set. */
   injectedNames: ReadonlySet<string>
+  /** Definitions the host currently holds for those names. */
+  injectedTools: ReadonlyMap<string, ToolDefinition> | undefined
   stableNames: Set<string> | undefined
   /** Stable candidates frozen with the surface, before disabled names are removed. */
   stableCandidates: ReadonlySet<string> | undefined
@@ -75,6 +78,7 @@ export function ensureState(runtime: Runtime, agent: Agent): AgentState {
     visibleNames: undefined,
     injected: undefined,
     injectedNames: new Set(),
+    injectedTools: undefined,
     stableNames: undefined,
     stableCandidates: undefined,
     patterns: [...runtime.config.alwaysVisible],

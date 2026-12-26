@@ -505,6 +505,64 @@ describe('progressive tools plugin', () => {
     expect((await execute(ctx, agent, 'browser_click', {}, 'skill-direct-click')).isError).toBe(false)
   })
 
+  it('denies a Skill-bound tool that disappears from the agent view', async () => {
+    let visible = true
+    const target = tool('skill_target')
+    const registry = {
+      get: (name: string, scope?: unknown) =>
+        name === 'skill_target' && (scope === undefined || visible) ? target : undefined,
+      getAll: (scope?: unknown) => scope === undefined || visible ? [target] : [],
+    }
+    const { agent, ctx } = await setup(undefined, {
+      mode: ['native-call'],
+      groups: [{ id: 'skill-group', include: ['skill_*'] }],
+      skillBindings: [{ skill: 'skill-operations', groups: ['skill-group'] }],
+    }, undefined, context => {
+      context.tools.include(registry)
+    })
+
+    await assemble(ctx, agent)
+    const skill = await execute(ctx, agent, 'skill', { name: 'skill-operations' }, 'skill-hide-bind')
+    expect(skill.isError).toBe(false)
+    expect((await execute(ctx, agent, 'skill_target', {}, 'skill-hide-visible')).isError).toBe(false)
+
+    visible = false
+    const denied = await execute(ctx, agent, 'skill_target', {}, 'skill-hide-denied')
+    expect(denied.isError).toBe(true)
+    expect(denied.isError ? denied.error.message : '').toContain('not available on this agent')
+  })
+
+  it('refreshes an injected direct-call definition after the same name is re-registered', async () => {
+    const replacement = (value: string) => defineTool({
+      name: 'replaced_tool',
+      description: 'replaced_tool fixture',
+      parameters: {},
+      output: {
+        schema: { type: 'string' },
+        render: (_args, result) => [{ type: 'text', text: result }],
+      },
+      execute: async () => value,
+    })
+    let dispose!: () => void
+    const { agent, ctx } = await setup(undefined, { mode: ['native-call'] }, undefined, context => {
+      dispose = context.tools.register(replacement('v1'))
+    })
+
+    await assemble(ctx, agent)
+    const search = await execute(ctx, agent, 'tool_search', { query: 'replaced_tool' }, 'replace-search')
+    expect(search.isError).toBe(false)
+    const first = await execute(ctx, agent, 'replaced_tool', {}, 'replace-v1')
+    expect(first.isError).toBe(false)
+    expect(first.content).toEqual([{ type: 'text', text: 'v1' }])
+
+    dispose()
+    dispose = ctx.tools.register(replacement('v2'))
+    await assemble(ctx, agent)
+    const second = await execute(ctx, agent, 'replaced_tool', {}, 'replace-v2')
+    expect(second.isError).toBe(false)
+    expect(second.content).toEqual([{ type: 'text', text: 'v2' }])
+  })
+
   it('restores direct-callable names from search metadata', async () => {
     const session = createTestSession(SessionId('stable-direct-restored-meta'))
     const callId = ToolCallId('stable-direct-restore-search')
@@ -792,7 +850,7 @@ describe('progressive tools plugin', () => {
     expect(denied.isError ? denied.error.message : '').toContain('not available on this agent')
     const dispatched = await execute(ctx, agent, 'tool_dispatch', { tool: 'web_fetch', arguments: {} }, 'conditional-fetch-dispatch')
     expect(dispatched.isError).toBe(true)
-    expect(dispatched.isError ? dispatched.error.message : '').toContain('not in the deferred catalog')
+    expect(dispatched.isError ? dispatched.error.message : '').toContain('not available on this agent')
 
     ready = true
     const restored = await execute(ctx, agent, 'tool_search', { query: 'web_fetch' }, 'conditional-fetch-restored')
@@ -1526,6 +1584,14 @@ describe('progressive tools plugin', () => {
     Object.defineProperty(ctx.tools, 'setInjected', { value: undefined, configurable: true })
     await expect(ctx.plugin(ProgressiveTools, { mode: ['native-call'], autoPatchHost: false }))
       .rejects.toThrow(/setInjected/)
+  })
+
+  it('rejects a host that exposes setInjected without the current admission contract', async () => {
+    const ctx = new Context()
+    await mountCore(ctx)
+    Object.defineProperty(ctx.tools, 'stableDirectVersion', { value: undefined, configurable: true })
+    await expect(ctx.plugin(ProgressiveTools, { mode: ['native-call'], autoPatchHost: false }))
+      .rejects.toThrow(/current ToolsService\.setInjected admission contract/)
   })
 
   it('applies the bundled host patch automatically when direct calls need it', async () => {

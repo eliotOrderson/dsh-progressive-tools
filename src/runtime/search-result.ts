@@ -13,6 +13,7 @@ import { proxyResultSchema, proxyStateMeta } from '../protocol/results.js'
 import type { DeferredToolMatch, ProxySearchResultValue } from '../types/index.js'
 import type { AgentState } from './agent-state.js'
 import { prepareStableState } from './restriction.js'
+import { classifyToolTarget } from './target.js'
 import type { Runtime } from './install.js'
 
 export interface SearchArguments {
@@ -47,7 +48,7 @@ function isV3Record(value: unknown): value is Record<string, unknown> {
 
 function effectiveDirectCallable(state: AgentState, names: Iterable<string>): string[] {
   return [...new Set(names)]
-    .filter(name => !state.disabledNames.has(name) && state.catalog.tools.has(name))
+    .filter(name => classifyToolTarget(state, name) === 'deferred')
     .sort()
 }
 

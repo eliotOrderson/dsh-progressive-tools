@@ -163,7 +163,7 @@ This mechanism is a possession-style execution admission, not DSH's native
 tool-addition protocol. The [README comparison](../README.md#direct-calls)
 distinguishes the two. The plugin has no native tool-addition mode.
 
-Direct calls require a host build that exposes `ToolsService.setInjected`. If the
+Direct calls require the current `ToolsService.setInjected` admission contract. If the
 running host lacks it and `autoPatchHost` is true (the default), the plugin
 applies the bundled host patch at load to the running profile's DSH
 `installAnchor` and requires a DSH restart; no `DSH_ROOT` or shared
@@ -173,9 +173,8 @@ on an unpatched host. A mode set that includes `native-call` is incompatible
 with `legacyResults: true`; use `mode: [stable-proxy]` for the legacy output
 envelopes. Same-step discovery and a direct call are not
 supported because the host captures the step's tool declarations before the
-search result exists. PTC root registries are not supported. See the
-[stable native-call plan](./plans/stable-native-call.md) for the host contract
-and verification coverage.
+search result exists. PTC root registries are not supported. See
+[direct calls](./architecture.md#direct-calls) for the host contract.
 
 The helper remains available for custom installations and for
 `autoPatchHost: false`. Apply it from this checkout with `pnpm run patch:host`.

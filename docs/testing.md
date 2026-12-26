@@ -46,8 +46,10 @@ registering everything globally. The PTC suite mounts the real PTC root and
 checks that the plugin leaves its generated SDK unchanged without launching an
 interpreter. The tool-web integration suite mounts the real
 `@deepseek-ai/dsh-tool-web` plugin in a preset scope with a fake web readiness
-service, toggles readiness after the first stable freeze, and checks both the
-assembled surface and a dispatched `web_search`. The plugin suite also toggles a
+service, toggles readiness after the first stable freeze, and checks the
+assembled surface, a dispatched `web_search`, and a deferred `web_fetch` that
+must be searchable, directly callable, and dispatchable before its route
+becomes unavailable. The plugin suite also toggles a
 per-Agent registry between ready and unavailable without a `tools/change` event
 and checks search, direct-call, and dispatch behavior. The request suite intercepts
 streaming and needs no provider or credentials. `pnpm run baseline` is a
@@ -72,7 +74,7 @@ real interpreter including cancellation and non-text results.
 
 The default deployment uses `mode: [stable-proxy, native-call]`; its first load applies the bundled
 host patch when the API is missing and requires a restart. Restart DSH and
-confirm the host exposes `ToolsService.setInjected`. If `autoPatchHost` is
+confirm the host exposes the current `ToolsService.setInjected` admission contract. If `autoPatchHost` is
 false, run `pnpm run patch:host` first (use `-- --dry-run` to inspect, or
 `-- --root <path>` to override automatic discovery). The automatic path uses
 the running profile's DSH `installAnchor`, so a fresh profile needs neither

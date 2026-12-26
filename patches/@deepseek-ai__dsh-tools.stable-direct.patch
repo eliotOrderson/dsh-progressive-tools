@@ -1,17 +1,19 @@
 diff --git a/lib/index.js b/lib/index.js
-index 0c1a7c5e3ffd16fac59b37e7547e42aa0240eaa6..715be04b2845e7ade97f6ef6fd15ce4f289c7406 100644
+index 0c1a7c5..d02d069 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -443,6 +443,8 @@ var ToolsService = class extends Service {
+@@ -443,6 +443,10 @@ var ToolsService = class extends Service {
  	viewing = false;
  	/** Whether `ctx.tools` is calling into a root, which must not read `ctx.tools`. */
  	callingRoot = false;
 +	/** Exact names an Agent may execute without a ToolStep declaration. */
 +	injected = /* @__PURE__ */ new WeakMap();
++	/** Version of the injected-definition admission contract. */
++	stableDirectVersion = 2;
  	/** Roots that already include the registrations, which serve every scope that selects them. */
  	includedRoots = /* @__PURE__ */ new WeakSet();
  	/** Registered tools with guidance by section name; their registrations render the shared section. */
-@@ -828,7 +830,10 @@ var ToolsService = class extends Service {
+@@ -828,7 +832,10 @@ var ToolsService = class extends Service {
  		return executeToolBatch(input, new ToolExecutionPipeline(this.ctx, {
  			get: (name, scope, toolStep) => {
  				const entry = this.callRoot(() => root.get(name, scope));
@@ -23,53 +25,54 @@ index 0c1a7c5e3ffd16fac59b37e7547e42aa0240eaa6..715be04b2845e7ade97f6ef6fd15ce4f
  			},
  			reject: (exec) => {
  				if (this.callRoot(() => root.get(exec.name, exec.agent)) !== void 0) return void 0;
-@@ -839,6 +844,34 @@ var ToolsService = class extends Service {
+@@ -839,6 +846,33 @@ var ToolsService = class extends Service {
  		}));
  	}
  	/**
 +	* Replace the tools an Agent may execute without a ToolStep declaration.
 +	* The returned disposer clears this set only if no newer set replaced it.
 +	* @param agent - the Agent whose execution admission is extended.
-+	* @param names - exact tool names resolved from the Agent's scope chain when hidden.
++	* @param names - exact tool names resolved from the Agent's current view.
 +	* @returns a disposer that clears the set.
 +	*/
 +	setInjected(agent, names) {
-+		const set = new Set(names);
-+		this.injected.set(agent, set);
++		const entries = new Map();
++		for (const name of names) {
++			const definition = this.get(name, agent);
++			if (definition !== void 0) entries.set(name, definition);
++		}
++		this.injected.set(agent, entries);
 +		return () => {
-+			if (this.injected.get(agent) === set) this.injected.delete(agent);
++			if (this.injected.get(agent) === entries) this.injected.delete(agent);
 +		};
 +	}
 +	/**
 +	* Resolve an injected tool that the Agent's own root hides.
 +	* @param name - exact tool name.
 +	* @param scope - the Agent or viewing scope.
-+	* @returns the definition from the nearest ancestor/global scope, if any.
++	* @returns the definition stored when the Agent was admitted, if any.
 +	*/
 +	injectedEntry(name, scope) {
-+		if (scope === void 0 || this.injected.get(scope)?.has(name) !== true) return void 0;
-+		for (const ancestor of scopeChainOf(scope).slice(1)) {
-+			const definition = this.get(name, ancestor);
-+			if (definition !== void 0) return definition;
-+		}
-+		return this.get(name);
++		return scope === void 0 ? void 0 : this.injected.get(scope)?.get(name);
 +	}
 +	/**
  	* Register a monotonic denial in the calling scope.
  	* @param guard - evaluated after extensible pre-execute policy by the shared pipeline.
  	* @returns the effect disposer that removes this guard.
 diff --git a/lib/types/index.d.ts b/lib/types/index.d.ts
-index 13ed2ea5bb68bb9143e8ca57defb34a616fb4a5c..40c3d8a2c91dcf9849982cb9a36c3c95141fb6a6 100644
+index 13ed2ea..56a4f51 100644
 --- a/lib/types/index.d.ts
 +++ b/lib/types/index.d.ts
-@@ -249,6 +249,13 @@ export declare class ToolsService extends Service implements ToolRegistry {
+@@ -249,6 +249,15 @@ export declare class ToolsService extends Service implements ToolRegistry {
       * @throws ToolRegistryUnavailableError when the Agent's selected root is missing or unloaded.
       */
      execute(input: ToolBatchInput): Promise<ToolBatchResult>;
++    /** Version of the injected-definition admission contract. */
++    readonly stableDirectVersion: 2;
 +    /**
 +     * Replace the tools an Agent may execute without a ToolStep declaration.
 +     * @param agent - the Agent whose execution admission is extended.
-+     * @param names - exact tool names resolved from the Agent's scope chain when hidden.
++     * @param names - exact tool names resolved from the Agent's current view.
 +     * @returns a disposer that clears the set.
 +     */
 +    setInjected(agent: ScopeKey, names: readonly string[]): () => void;
@@ -77,19 +80,21 @@ index 13ed2ea5bb68bb9143e8ca57defb34a616fb4a5c..40c3d8a2c91dcf9849982cb9a36c3c95
       * Register a monotonic denial in the calling scope.
       * @param guard - evaluated after extensible pre-execute policy by the shared pipeline.
 diff --git a/src/index.ts b/src/index.ts
-index 4cb7d36af2de99277898e017af5983d83bca3fe2..f4b9602642fce915c30ebfc2a74084057a567a40 100644
+index 4cb7d36..4f3bc4e 100644
 --- a/src/index.ts
 +++ b/src/index.ts
-@@ -130,6 +130,8 @@ export class ToolsService extends Service implements ToolRegistry {
+@@ -130,6 +130,10 @@ export class ToolsService extends Service implements ToolRegistry {
    private viewing = false
    /** Whether `ctx.tools` is calling into a root, which must not read `ctx.tools`. */
    private callingRoot = false
 +  /** Exact names an Agent may execute without a ToolStep declaration. */
-+  private readonly injected = new WeakMap<ScopeKey, Set<string>>()
++  private readonly injected = new WeakMap<ScopeKey, Map<string, ToolDefinition>>()
++  /** Version of the injected-definition admission contract. */
++  readonly stableDirectVersion = 2
    /** Roots that already include the registrations, which serve every scope that selects them. */
    private readonly includedRoots = new WeakSet<ToolRegistry>()
    /** Registered tools with guidance by section name; their registrations render the shared section. */
-@@ -558,7 +560,13 @@ export class ToolsService extends Service implements ToolRegistry {
+@@ -558,7 +562,13 @@ export class ToolsService extends Service implements ToolRegistry {
      const pipeline = new ToolExecutionPipeline(this.ctx, {
        get: (name, scope, toolStep) => {
          const entry = this.callRoot(() => root.get(name, scope))
@@ -104,22 +109,26 @@ index 4cb7d36af2de99277898e017af5983d83bca3fe2..f4b9602642fce915c30ebfc2a7408405
        },
        reject: (exec) => {
          // Only a registered tool the root does not offer directly, such as a program binding, is refused.
-@@ -575,6 +583,36 @@ export class ToolsService extends Service implements ToolRegistry {
+@@ -575,6 +585,35 @@ export class ToolsService extends Service implements ToolRegistry {
      return executeToolBatch(input, pipeline)
    }
- 
+
 +  /**
 +   * Replace the tools an Agent may execute without a ToolStep declaration.
 +   * The returned disposer clears this set only if no newer set replaced it.
 +   * @param agent - the Agent whose execution admission is extended.
-+   * @param names - exact tool names resolved from the Agent's scope chain when hidden.
++   * @param names - exact tool names resolved from the Agent's current view.
 +   * @returns a disposer that clears the set.
 +   */
 +  setInjected(agent: ScopeKey, names: readonly string[]): () => void {
-+    const set = new Set(names)
-+    this.injected.set(agent, set)
++    const entries = new Map<string, ToolDefinition>()
++    for (const name of names) {
++      const definition = this.get(name, agent)
++      if (definition !== undefined) entries.set(name, definition)
++    }
++    this.injected.set(agent, entries)
 +    return () => {
-+      if (this.injected.get(agent) === set) this.injected.delete(agent)
++      if (this.injected.get(agent) === entries) this.injected.delete(agent)
 +    }
 +  }
 +
@@ -127,15 +136,10 @@ index 4cb7d36af2de99277898e017af5983d83bca3fe2..f4b9602642fce915c30ebfc2a7408405
 +   * Resolve an injected tool that the Agent's own root hides.
 +   * @param name - exact tool name.
 +   * @param scope - the Agent or viewing scope.
-+   * @returns the definition from the nearest ancestor/global scope, if any.
++   * @returns the definition stored when the Agent was admitted, if any.
 +   */
 +  private injectedEntry(name: string, scope: ScopeKey | undefined): ToolDefinition | undefined {
-+    if (scope === undefined || this.injected.get(scope)?.has(name) !== true) return undefined
-+    for (const ancestor of scopeChainOf(scope).slice(1)) {
-+      const definition = this.get(name, ancestor)
-+      if (definition !== undefined) return definition
-+    }
-+    return this.get(name)
++    return scope === undefined ? undefined : this.injected.get(scope)?.get(name)
 +  }
 +
    /**

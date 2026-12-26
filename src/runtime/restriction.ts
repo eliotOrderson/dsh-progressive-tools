@@ -6,6 +6,7 @@
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { buildCatalog } from '../catalog/build.js'
 import { samePatterns } from '../config/patterns.js'
 import { fixedSurfaceNames, stableSurfaceNames } from '../config/surface.js'
@@ -14,6 +15,7 @@ import { resolveSessionSurface } from '../shared/session-surface.js'
 import { sameOverrides } from '../shared/session.js'
 import { ensureState, restoreFromEvents } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
+import { classifyToolTarget } from './target.js'
 import type { Runtime } from './install.js'
 import type { ToolCatalog } from '../types/index.js'
 
@@ -87,6 +89,14 @@ function withUnrestrictedView<T>(runtime: Runtime, state: AgentState, operation:
 function currentVisibleNames(runtime: Runtime, state: AgentState): Set<string> {
   return withUnrestrictedView(runtime, state, () =>
     new Set(state.agent.ctx.tools.getAll(state.agent).map(definition => definition.name)))
+}
+
+export function resolveVisibleTool(runtime: Runtime, state: AgentState, name: string) {
+  return withUnrestrictedView(runtime, state, () => state.agent.ctx.tools.get(name, state.agent))
+}
+
+export function resolveAgentTool(runtime: Runtime, agent: Agent, name: string) {
+  return resolveVisibleTool(runtime, prepareStableState(runtime, agent), name)
 }
 
 /**
@@ -215,19 +225,33 @@ export function syncInjected(runtime: Runtime, state: AgentState): void {
   }
   const desired = new Set<string>()
   for (const name of [...state.directCallable, ...state.skillGranted]) {
-    if (!state.disabledNames.has(name) && state.catalog.tools.has(name)) desired.add(name)
+    if (classifyToolTarget(state, name) === 'deferred') desired.add(name)
   }
-  if (sameMembers(state.injectedNames, desired)) return
+  const current = withUnrestrictedView(runtime, state, () => {
+    const definitions = new Map<string, ToolDefinition>()
+    for (const name of desired) {
+      const definition = state.agent.ctx.tools.get(name, state.agent)
+      if (definition !== undefined) definitions.set(name, definition)
+    }
+    return definitions
+  })
+  const sameDefinitions = state.injectedTools !== undefined
+    && current.size === state.injectedTools.size
+    && [...current].every(([name, definition]) => state.injectedTools?.get(name) === definition)
+  if (sameMembers(state.injectedNames, desired) && sameDefinitions) return
   clearInjected(state)
   if (desired.size === 0) return
-  state.injected = setInjected(state.agent, [...desired].sort())
+  state.injected = withUnrestrictedView(runtime, state, () =>
+    setInjected(state.agent, [...desired].sort()))
   state.injectedNames = desired
+  state.injectedTools = current
 }
 
 export function clearInjected(state: AgentState): void {
   state.injected?.()
   state.injected = undefined
   state.injectedNames = new Set()
+  state.injectedTools = undefined
 }
 
 export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {

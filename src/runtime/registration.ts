@@ -10,6 +10,7 @@ import { dispatchIsConcurrencySafe, dispatchedName, executeDispatch, finalizeDis
 import { readStoredResult } from './result-budget.js'
 import { executeSearch, searchPresentationMeta } from './search-result.js'
 import { prepareStableState } from './restriction.js'
+import { classifyToolTarget } from './target.js'
 import type { Runtime } from './install.js'
 
 export function registerTools(runtime: Runtime): void {
@@ -128,7 +129,8 @@ function registerStableTools(runtime: Runtime): void {
     // agent/created event are still classified against the deferred catalog.
     const state = prepareStableState(runtime, agent)
     if (state.ptcRoot) return undefined
-    if (state.disabledNames.has(execution.name)) {
+    const target = classifyToolTarget(state, execution.name)
+    if (target === 'disabled') {
       return `tool ${JSON.stringify(execution.name)} is not available`
     }
     if (execution.parent !== undefined && runtime.authorizedProxyParents.has(execution.parent.token)) {
@@ -136,24 +138,22 @@ function registerStableTools(runtime: Runtime): void {
       return undefined
     }
     if (execution.name === 'run_code') return undefined
-    if (state.stableNames?.has(execution.name)) {
-      return state.visibleNames?.has(execution.name) === true
-        ? undefined
-        : `tool ${JSON.stringify(execution.name)} is not available on this agent`
+    if (target === 'stable-visible') return undefined
+    if (target === 'stable-hidden') {
+      return `tool ${JSON.stringify(execution.name)} is not available on this agent`
     }
-    if (runtime.config.mode.includes('native-call')
-      && (state.directCallable.has(execution.name) || state.skillGranted.has(execution.name))) {
-      return state.catalog.tools.has(execution.name)
-        ? undefined
-        : `tool ${JSON.stringify(execution.name)} is not available on this agent`
+    if (target === 'deferred') {
+      if (runtime.config.mode.includes('native-call')
+        && (state.directCallable.has(execution.name) || state.skillGranted.has(execution.name))) {
+        return undefined
+      }
+      return runtime.config.mode.includes('native-call')
+        ? `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} to load its definition, then call it directly or dispatch it with ${runtime.config.dispatchToolName}`
+        : `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} and ${runtime.config.dispatchToolName}`
     }
-    if (!state.catalog.tools.has(execution.name)) {
-      return state.discovered.has(execution.name)
-        ? `tool ${JSON.stringify(execution.name)} is not available on this agent`
-        : undefined
+    if (target === 'unavailable') {
+      return `tool ${JSON.stringify(execution.name)} is not available on this agent`
     }
-    return runtime.config.mode.includes('native-call')
-      ? `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} to load its definition, then call it directly or dispatch it with ${runtime.config.dispatchToolName}`
-      : `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} and ${runtime.config.dispatchToolName}`
+    return undefined
   })
 }

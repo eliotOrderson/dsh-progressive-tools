@@ -33,7 +33,7 @@ export function registerEvents(runtime: Runtime): void {
     text: discoverySectionText(runtime.config),
   })
 
-  ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const resolved = await next()
     const agent = context.agent
     if (agent === undefined) return resolved

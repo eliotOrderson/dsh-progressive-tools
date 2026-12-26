@@ -21,14 +21,14 @@ import type { SessionToolOverrides } from '../shared/session.js'
 import type { ResolvedConfig } from '../types/index.js'
 import { applySkillBinding, discoverGroups } from './agent-state.js'
 import type { AgentState } from './agent-state.js'
-import { ancestorTool, globalTool } from './dispatch.js'
 import { registerEvents } from './events.js'
 import { applyHostPatch, type HostPatchResult } from './host-patch.js'
 import { registerTools } from './registration.js'
-import { ownScopedNames } from './restriction.js'
+import { ownScopedNames, resolveAgentTool } from './restriction.js'
 
 interface InjectableTools {
   setInjected?: (agent: Agent, names: readonly string[]) => () => void
+  stableDirectVersion?: number
 }
 
 interface ProfileContextLike {
@@ -77,8 +77,10 @@ export interface Runtime {
 
 export function install(ctx: Context, input: Config): void {
   const config = resolveConfig(input)
-  const setInjected = (ctx.tools as unknown as InjectableTools).setInjected
-  if (config.mode.includes('native-call') && typeof setInjected !== 'function') {
+  const tools = ctx.tools as unknown as InjectableTools
+  const setInjected = tools.setInjected
+  const hasCurrentAdmission = typeof setInjected === 'function' && tools.stableDirectVersion === 2
+  if (config.mode.includes('native-call') && !hasCurrentAdmission) {
     if (config.autoPatchHost) {
       const installAnchor = profileInstallAnchor(ctx)
       let result: HostPatchResult
@@ -88,14 +90,14 @@ export function install(ctx: Context, input: Config): void {
         const reason = error instanceof Error ? error.message : String(error)
         ctx.logger.warn(`progressive-tools: automatic host patch failed: ${reason}`)
         throw new Error(
-          `a mode set that includes native-call requires ToolsService.setInjected from the stable-direct host patch; automatic host patch failed: ${reason}`,
+          `a mode set that includes native-call requires the current ToolsService.setInjected admission contract from the stable-direct host patch; automatic host patch failed: ${reason}`,
         )
       }
       throw new Error(result.changed
         ? `Host patch applied to ${result.host.toolsRoot}. Restart DSH to enable direct calls. Backup: ${result.backupRoot}.`
-        : `Host patch is already applied at ${result.host.toolsRoot}, but this process does not expose ToolsService.setInjected. Restart DSH to enable direct calls.`)
+        : `Host patch is already applied at ${result.host.toolsRoot}, but this process does not expose the current ToolsService.setInjected admission contract. Restart DSH to enable direct calls.`)
     }
-    throw new Error('a mode set that includes native-call requires ToolsService.setInjected from the stable-direct host patch')
+    throw new Error('a mode set that includes native-call requires the current ToolsService.setInjected admission contract from the stable-direct host patch')
   }
   const overrideStore = new SessionOverrideStore(ctx)
   const runtime: Runtime = {
@@ -109,13 +111,13 @@ export function install(ctx: Context, input: Config): void {
     pendingCumulative: new Map(),
     dispatchContent: new Map(),
     // Dispatch runs a deferred tool through the same ordered policy pipeline a
-    // direct call uses. The registry fallback keeps catalog tools resolvable even
-    // when the stable surface restricts them away from the model's view. Nested
-    // targets are deferred tools outside the outer step's declarations, so the
-    // source resolves them from the live registry instead of applying toolStep.
+    // direct call uses. Nested targets are deferred tools outside the outer
+    // step's declarations, so the source resolves them from the Agent's current
+    // view instead of applying toolStep.
     pipeline: new ToolExecutionPipeline(ctx, {
-      get: (name, scope, _toolStep) =>
-        ctx.tools.get(name, scope) ?? ancestorTool(runtime, name, scope) ?? globalTool(runtime, name),
+      get: (name, scope, _toolStep) => scope === undefined
+        ? ctx.tools.get(name)
+        : resolveAgentTool(runtime, scope as Agent, name),
     }),
     restrictionMutationDepth: 0,
     readPatterns,

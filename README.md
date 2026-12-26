@@ -79,7 +79,7 @@ the version table maps both the `0.3.0-rc.4` and `0.3.0-rc.5` DSH/dsh-tools
 pairs to the same diff. The plugin's `engines.dsh` and core peer ranges cover
 the same two host releases.
 Neither host exposes the direct-call admission API. The plugin applies the
-bundled patch at load when the API is missing, provided
+bundled patch at load when the current admission contract is missing, provided
 `autoPatchHost` is true (the default), then requires a DSH restart. Set
 `mode: [stable-proxy]` for the dispatcher-only fallback; it needs no host patch.
 No separate patch download or terminal command is needed.
@@ -187,7 +187,7 @@ modes:
 The default `mode: [stable-proxy, native-call]` enables direct calls and keeps
 `tool_dispatch`. The system
 prompt lists deferred tool names without loading their schemas. The plugin
-applies its bundled host patch automatically if the admission API is missing,
+applies its bundled host patch automatically if the current admission contract is missing,
 then requires a DSH restart. The model calls a search-loaded full match
 directly on the next step or dispatches it; the top-level tool list stays
 unchanged, the system prompt stays cache-stable, and no provider deferred-tool

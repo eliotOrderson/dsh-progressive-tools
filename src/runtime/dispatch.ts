@@ -7,33 +7,17 @@ import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { PtcDispatchEventData, PtcDispatchLog, PtcDispatchStartEventData } from '@deepseek-ai/dsh-tool-registry-ptc'
 import type { InferValue, ToolExecution, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { scopeChainOf, scopeTarget } from '@deepseek-ai/dsh-scope'
+import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import { isRecord } from '../protocol/events.js'
 import { DISPATCH_PROTOCOL_V1, DISPATCH_PROTOCOL_V2 } from '../protocol/projection.js'
 import { proxyResultSchema } from '../protocol/results.js'
 import type { JsonValue } from '../config/schema.js'
 import { budgetDispatchContent } from './result-budget.js'
-import { prepareStableState } from './restriction.js'
+import { prepareStableState, resolveVisibleTool } from './restriction.js'
+import { classifyToolTarget } from './target.js'
 import type { Runtime } from './install.js'
 
 type ProxyResult = InferValue<typeof proxyResultSchema>
-
-/** Registry fallback so a deferred tool stays resolvable off the stable surface. */
-export function globalTool(runtime: Runtime, name: string) {
-  return runtime.ctx.tools.getAll().find(definition => definition.name === name)
-}
-
-// A preset mounts most tool plugins in an ancestor scope of the agent, and the
-// stable restriction hides deferred tools from the agent's own view, so a
-// dispatch must also consult the agent's scope chain.
-export function ancestorTool(runtime: Runtime, name: string, scope: object | undefined) {
-  if (scope === undefined) return undefined
-  for (const ancestor of scopeChainOf(scope).slice(1)) {
-    const definition = runtime.ctx.tools.get(name, ancestor)
-    if (definition !== undefined) return definition
-  }
-  return undefined
-}
 
 async function shapeDispatchLog(
   runtime: Runtime,
@@ -99,23 +83,23 @@ export async function executeDispatch(
   if (exec.agent === undefined) throw new Error(`${config.dispatchToolName} requires an agent-scoped execution`)
   const target = dispatchTarget(args, config.dispatchToolName)
   const state = prepareStableState(runtime, exec.agent)
-  if (!state.catalog.tools.has(target.tool)) {
-    if (state.stableNames?.has(target.tool)) {
-      if (state.visibleNames?.has(target.tool) === true) {
-        throw new Error(`tool ${JSON.stringify(target.tool)} is already visible and should be called directly`)
-      }
-      throw new Error(`tool ${JSON.stringify(target.tool)} is not available on this agent`)
-    }
+  const targetClass = classifyToolTarget(state, target.tool)
+  if (targetClass === 'stable-visible') {
+    throw new Error(`tool ${JSON.stringify(target.tool)} is already visible and should be called directly`)
+  }
+  if (targetClass === 'stable-hidden' || targetClass === 'unavailable') {
+    throw new Error(`tool ${JSON.stringify(target.tool)} is not available on this agent`)
+  }
+  if (targetClass !== 'deferred') {
     throw new Error(`tool ${JSON.stringify(target.tool)} is not in the deferred catalog`)
   }
   if (config.requireDiscovery && !state.discovered.has(target.tool)) {
     throw new Error(`tool ${JSON.stringify(target.tool)} has not been discovered; call ${config.toolName} with the exact name ${JSON.stringify(target.tool)} as the query to load its schema, then dispatch`)
   }
-  // The stable surface restricts deferred tools away from the agent view, so
-  // resolve through the registry the whole composition shares.
-  const definition = exec.agent.ctx.tools.get(target.tool, exec.agent)
-    ?? ancestorTool(runtime, target.tool, exec.agent)
-    ?? globalTool(runtime, target.tool)
+  // The stable restriction hides deferred tools from the agent view; resolve
+  // from that view with the restriction lifted so per-Agent inclusions mounted
+  // in an ancestor scope are found too.
+  const definition = resolveVisibleTool(runtime, state, target.tool)
   if (definition === undefined) throw new Error(`tool ${JSON.stringify(target.tool)} is no longer registered`)
 
   runtime.authorizedProxyParents.add(exec.token)
