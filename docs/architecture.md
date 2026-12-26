@@ -69,7 +69,13 @@ inclusion makes it ready; a tool registered after the freeze is still
 catalog-only.
 `tools/change` marks the catalog dirty and the next prepare rebuilds the
 searchable catalog from the unrestricted view, so a newly installed tool is
-discoverable in the same session without altering its prefix. An explicit
+discoverable in the same session without altering its prefix. The prepare step
+also compares the Agent-visible set from the unrestricted view with the set
+observed by the last rebuild. `AgentToolRegistry.set()` changes one Agent's
+visibility without emitting `tools/change`; this comparison catches provider
+readiness toggles, so a hidden tool leaves the catalog and an available tool
+enters it. A stable name that becomes hidden is denied by the guard with an
+unavailable error instead of reaching the host. An explicit
 per-session choice is the exception that may promote a currently registered
 restrictable tool for that agent. The managed set also excludes
 `disabledTools`; a disabled name is absent from search. A

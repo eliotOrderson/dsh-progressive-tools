@@ -101,7 +101,10 @@ export async function executeDispatch(
   const state = prepareStableState(runtime, exec.agent)
   if (!state.catalog.tools.has(target.tool)) {
     if (state.stableNames?.has(target.tool)) {
-      throw new Error(`tool ${JSON.stringify(target.tool)} is already visible and should be called directly`)
+      if (state.visibleNames?.has(target.tool) === true) {
+        throw new Error(`tool ${JSON.stringify(target.tool)} is already visible and should be called directly`)
+      }
+      throw new Error(`tool ${JSON.stringify(target.tool)} is not available on this agent`)
     }
     throw new Error(`tool ${JSON.stringify(target.tool)} is not in the deferred catalog`)
   }

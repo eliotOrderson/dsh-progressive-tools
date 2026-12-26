@@ -135,12 +135,23 @@ function registerStableTools(runtime: Runtime): void {
       runtime.authorizedProxyParents.add(execution.token)
       return undefined
     }
-    if (execution.name === 'run_code' || state.stableNames?.has(execution.name)) return undefined
+    if (execution.name === 'run_code') return undefined
+    if (state.stableNames?.has(execution.name)) {
+      return state.visibleNames?.has(execution.name) === true
+        ? undefined
+        : `tool ${JSON.stringify(execution.name)} is not available on this agent`
+    }
     if (runtime.config.mode.includes('native-call')
       && (state.directCallable.has(execution.name) || state.skillGranted.has(execution.name))) {
-      return undefined
+      return state.catalog.tools.has(execution.name)
+        ? undefined
+        : `tool ${JSON.stringify(execution.name)} is not available on this agent`
     }
-    if (!state.catalog.tools.has(execution.name)) return undefined
+    if (!state.catalog.tools.has(execution.name)) {
+      return state.discovered.has(execution.name)
+        ? `tool ${JSON.stringify(execution.name)} is not available on this agent`
+        : undefined
+    }
     return runtime.config.mode.includes('native-call')
       ? `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} to load its definition, then call it directly or dispatch it with ${runtime.config.dispatchToolName}`
       : `tool ${JSON.stringify(execution.name)} is deferred; use ${runtime.config.toolName} and ${runtime.config.dispatchToolName}`

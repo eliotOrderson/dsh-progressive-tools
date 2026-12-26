@@ -47,7 +47,9 @@ checks that the plugin leaves its generated SDK unchanged without launching an
 interpreter. The tool-web integration suite mounts the real
 `@deepseek-ai/dsh-tool-web` plugin in a preset scope with a fake web readiness
 service, toggles readiness after the first stable freeze, and checks both the
-assembled surface and a dispatched `web_search`. The request suite intercepts
+assembled surface and a dispatched `web_search`. The plugin suite also toggles a
+per-Agent registry between ready and unavailable without a `tools/change` event
+and checks search, direct-call, and dispatch behavior. The request suite intercepts
 streaming and needs no provider or credentials. `pnpm run baseline` is a
 character measurement, not a paid task run. `pnpm run test:coverage` is
 available but is separate from the release check.

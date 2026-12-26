@@ -100,7 +100,7 @@ pnpm run patch:host -- --root /path/to/@deepseek-ai/dsh
 
 ## 使用
 
-默认的 `mode: [stable-proxy, native-call]` 下，可见面包含 `tool_search`、`tool_dispatch`、组合中实际存在的 `alwaysVisible` 工具，以及当前工具模式所需的 Code Mode 传输工具；其余全部延迟。`mode: [stable-proxy]` 仍是仅分发的备选方案，只是不开放直调。发现用任务描述查询：
+默认的 `mode: [stable-proxy, native-call]` 下，可见面包含 `tool_search`、`tool_dispatch`、组合中实际存在的 `alwaysVisible` 工具，以及当前工具模式所需的 Code Mode 传输工具；其余全部延迟。被按 Agent 门控的注册表隐藏的工具（例如按 provider 就绪状态门控的工具）会在下一次准备时退出目录，即使宿主没有发出 `tools/change`；它重新可用后会再次可搜索。这种成员变化可能让系统提示词中的延迟工具名列表变化一次，但不会增加顶层声明。`mode: [stable-proxy]` 仍是仅分发的备选方案，只是不开放直调。发现用任务描述查询：
 
 ```json
 { "query": "浏览器页面操作" }

@@ -66,7 +66,27 @@ export function ownScopedNames(runtime: Runtime, agent: Agent): Set<string> {
 export function disposeRestriction(runtime: Runtime, state: AgentState): void {
   const dispose = state.restriction
   state.restriction = undefined
+  state.restrictionAllow = undefined
   if (dispose !== undefined) mutateRestriction(runtime, dispose)
+}
+
+function withUnrestrictedView<T>(runtime: Runtime, state: AgentState, operation: () => T): T {
+  const dispose = state.restriction
+  const allow = state.restrictionAllow
+  if (dispose === undefined || allow === undefined) return operation()
+  state.restriction = undefined
+  mutateRestriction(runtime, dispose)
+  try {
+    return operation()
+  } finally {
+    state.restriction = mutateRestriction(runtime, () => state.agent.ctx.tools.restrict({ allow: [...allow] }))
+    state.restrictionAllow = allow
+  }
+}
+
+function currentVisibleNames(runtime: Runtime, state: AgentState): Set<string> {
+  return withUnrestrictedView(runtime, state, () =>
+    new Set(state.agent.ctx.tools.getAll(state.agent).map(definition => definition.name)))
 }
 
 /**
@@ -101,6 +121,7 @@ function rebuildStableCatalog(runtime: Runtime, state: AgentState): void {
   disposeRestriction(runtime, state)
   const ownNames = ownScopedNames(runtime, state.agent)
   const schemas = cloneSchemas(state.agent.ctx.tools.getAll(state.agent))
+  state.visibleNames = new Set([...schemas.map(schema => schema.name), ...ownNames])
   const fixed = fixedSurfaceNames(config)
   if (state.stableCandidates === undefined) {
     // Exact alwaysVisible entries may be offered by an inclusion that gates
@@ -180,6 +201,7 @@ function installStableRestriction(runtime: Runtime, state: AgentState): void {
     .sort()
   if (allow.length === 0) return
   state.restriction = mutateRestriction(runtime, () => state.agent.ctx.tools.restrict({ allow }))
+  state.restrictionAllow = allow
 }
 
 export function syncInjected(runtime: Runtime, state: AgentState): void {
@@ -227,13 +249,21 @@ export function prepareStableState(runtime: Runtime, agent: Agent): AgentState {
     }
     state.catalogDirty = true
   }
+  // AgentToolRegistry can change one Agent's visible tools without emitting
+  // tools/change (provider readiness is the common case). Compare the live
+  // unrestricted view so the catalog and prompt cannot keep advertising a
+  // tool that the host no longer resolves for this Agent.
+  const visibilityChanged = !state.catalogDirty
+    && state.visibleNames !== undefined
+    && !sameMembers(state.visibleNames, currentVisibleNames(runtime, state))
+  if (visibilityChanged) state.catalogDirty = true
   const rebuilt = state.catalogDirty
   if (rebuilt) rebuildStableCatalog(runtime, state)
   // Keep the frozen summary for a disabled-only edit while the family and
   // member set is unchanged; the summary advertises tool names, so a removed
   // member must disappear rather than remain a routing target.
   const membersChanged = !sameMembers(previousMembers, catalogMembers(state.catalog))
-  if (patternsChanged || overridesChanged || (disabledChanged && membersChanged)) {
+  if (patternsChanged || overridesChanged || ((disabledChanged || visibilityChanged) && membersChanged)) {
     state.capabilityText = undefined
   }
   if (rebuilt || state.restriction === undefined) {

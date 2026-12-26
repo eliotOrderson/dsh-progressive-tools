@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Rebuild the deferred catalog when an Agent's visible tools change without a
+  `tools/change` event, such as a provider-readiness toggle. A deferred tool
+  that the host stops resolving for that Agent is removed from search and
+  dispatch, and a previously granted direct call or stable name returns a clear
+  unavailable error instead of failing later with an unknown-tool error; the
+  tool becomes discoverable again when the Agent's registry makes it visible.
+
 ## [0.13.0] - 2026-12-24
 
 ### Added

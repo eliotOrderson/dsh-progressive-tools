@@ -27,6 +27,10 @@ export interface AgentState {
   /** Search-loaded schemas that direct mode may execute without a proxy. */
   readonly directCallable: Set<string>
   restriction: (() => void) | undefined
+  /** Names admitted by the restriction the stable surface last installed. */
+  restrictionAllow: readonly string[] | undefined
+  /** Agent-visible names observed by the last catalog rebuild. */
+  visibleNames: ReadonlySet<string> | undefined
   /** Disposer for the host-side hidden execution admission set. */
   injected: (() => void) | undefined
   /** Names supplied to the host's hidden execution admission set. */
@@ -67,6 +71,8 @@ export function ensureState(runtime: Runtime, agent: Agent): AgentState {
     discovered: new Set(),
     directCallable: new Set(),
     restriction: undefined,
+    restrictionAllow: undefined,
+    visibleNames: undefined,
     injected: undefined,
     injectedNames: new Set(),
     stableNames: undefined,

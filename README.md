@@ -144,9 +144,13 @@ search-then-dispatch round for them costs more than their schemas.
 In the default `mode: [stable-proxy, native-call]`, the visible surface contains `tool_search`,
 `tool_dispatch`, the `alwaysVisible` tools that exist in the composition, and the
 host's Code Mode transport when the active tool mode needs it. Everything else is
-deferred. The stable-proxy fallback (`mode: [stable-proxy]`) keeps the same
-dispatcher-only path but does not admit direct calls. Discovery takes a
-required task-oriented query:
+deferred. A tool that a per-Agent registry hides, such as one gated by provider
+readiness, leaves the catalog on the next prepare even when the host emits no
+`tools/change`; it becomes searchable again when it returns. That
+membership change can alter the deferred name list in the system prompt once,
+but never adds a top-level declaration. The stable-proxy fallback
+(`mode: [stable-proxy]`) keeps the same dispatcher-only path but does not admit
+direct calls. Discovery takes a required task-oriented query:
 
 ```json
 { "query": "browser navigation" }

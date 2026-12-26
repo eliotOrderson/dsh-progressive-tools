@@ -753,6 +753,163 @@ describe('progressive tools plugin', () => {
     expect(direct.isError).toBe(false)
   })
 
+  it('drops a per-agent deferred tool that disappears without a tools/change event and restores it when ready', async () => {
+    let ready = true
+    const webFetch = tool('web_fetch')
+    const registry = {
+      get: (name: string, scope?: unknown) =>
+        name === 'web_fetch' && (scope === undefined || ready) ? webFetch : undefined,
+      getAll: (scope?: unknown) => scope === undefined || ready ? [webFetch] : [],
+    }
+    const { agent, ctx } = await setup(undefined, { mode: ['stable-proxy', 'native-call'] }, undefined, context => {
+      context.tools.include(registry)
+    })
+
+    const firstAssembled = await assemble(ctx, agent)
+    const firstDeferred = firstAssembled.sections
+      .find(section => section.name === 'dsh-progressive-tools:deferred-tools')?.text ?? ''
+    expect(firstDeferred).toContain('web_fetch')
+    const first = await execute(ctx, agent, 'tool_search', { query: 'web_fetch' }, 'conditional-fetch-first')
+    expect(first.isError).toBe(false)
+    expect(first.isError ? [] : (first.value as { directCallableTools: string[] }).directCallableTools)
+      .toContain('web_fetch')
+    expect((await execute(ctx, agent, 'web_fetch', {}, 'conditional-fetch-direct')).isError).toBe(false)
+
+    ready = false
+    const hidden = await execute(ctx, agent, 'tool_search', { query: 'web_fetch' }, 'conditional-fetch-hidden')
+    expect(hidden.isError).toBe(false)
+    expect(hidden.isError ? [] : (hidden.value as { matches: { name: string }[] }).matches.map(match => match.name))
+      .not.toContain('web_fetch')
+    expect(hidden.isError ? [] : (hidden.value as { directCallableTools: string[] }).directCallableTools)
+      .not.toContain('web_fetch')
+    const hiddenAssembled = await assemble(ctx, agent)
+    expect(hiddenAssembled.sections
+      .find(section => section.name === 'dsh-progressive-tools:deferred-tools')?.text ?? '')
+      .not.toContain('web_fetch')
+
+    const denied = await execute(ctx, agent, 'web_fetch', {}, 'conditional-fetch-denied')
+    expect(denied.isError).toBe(true)
+    expect(denied.isError ? denied.error.message : '').toContain('not available on this agent')
+    const dispatched = await execute(ctx, agent, 'tool_dispatch', { tool: 'web_fetch', arguments: {} }, 'conditional-fetch-dispatch')
+    expect(dispatched.isError).toBe(true)
+    expect(dispatched.isError ? dispatched.error.message : '').toContain('not in the deferred catalog')
+
+    ready = true
+    const restored = await execute(ctx, agent, 'tool_search', { query: 'web_fetch' }, 'conditional-fetch-restored')
+    expect(restored.isError).toBe(false)
+    expect(restored.isError ? [] : (restored.value as { directCallableTools: string[] }).directCallableTools)
+      .toContain('web_fetch')
+    const restoredAssembled = await assemble(ctx, agent)
+    expect(restoredAssembled.sections
+      .find(section => section.name === 'dsh-progressive-tools:deferred-tools')?.text ?? '')
+      .toContain('web_fetch')
+    expect((await execute(ctx, agent, 'web_fetch', {}, 'conditional-fetch-restored-direct')).isError).toBe(false)
+  })
+
+  it('denies a stable tool that disappears from the agent view without tools/change', async () => {
+    let ready = true
+    const webSearch = tool('web_search')
+    const registry = {
+      get: (name: string, scope?: unknown) =>
+        name === 'web_search' && (scope === undefined || ready) ? webSearch : undefined,
+      getAll: (scope?: unknown) => scope === undefined || ready ? [webSearch] : [],
+    }
+    const { agent, ctx } = await setup(undefined, { alwaysVisible: ['web_search'] }, undefined, context => {
+      context.tools.include(registry)
+    })
+
+    expect((await execute(ctx, agent, 'web_search', {}, 'stable-tool-visible')).isError).toBe(false)
+    const visibleDispatch = await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'web_search', arguments: {},
+    }, 'stable-tool-visible-dispatch')
+    expect(visibleDispatch.isError).toBe(true)
+    expect(visibleDispatch.isError ? visibleDispatch.error.message : '').toContain('already visible')
+
+    ready = false
+    const denied = await execute(ctx, agent, 'web_search', {}, 'stable-tool-hidden')
+    expect(denied.isError).toBe(true)
+    expect(denied.isError ? denied.error.message : '').toContain('not available on this agent')
+    const hiddenDispatch = await execute(ctx, agent, 'tool_dispatch', {
+      tool: 'web_search', arguments: {},
+    }, 'stable-tool-hidden-dispatch')
+    expect(hiddenDispatch.isError).toBe(true)
+    expect(hiddenDispatch.isError ? hiddenDispatch.error.message : '').toContain('not available on this agent')
+    expect(hiddenDispatch.isError ? hiddenDispatch.error.message : '').not.toContain('already visible')
+  })
+
+  it('denies a discovered name-only sibling that disappears from the agent view', async () => {
+    let betaVisible = true
+    const alpha = tool('family_alpha')
+    const beta = tool('family_beta')
+    const registry = {
+      get: (name: string, scope?: unknown) =>
+        name === 'family_alpha'
+          ? alpha
+          : name === 'family_beta' && (scope === undefined || betaVisible) ? beta : undefined,
+      getAll: (scope?: unknown) => [alpha, ...(scope === undefined || betaVisible ? [beta] : [])],
+    }
+    const { agent, ctx } = await setup(undefined, {
+      mode: ['native-call'],
+      groups: [{ id: 'family', include: ['family_*'] }],
+    }, undefined, context => {
+      context.tools.include(registry)
+    })
+
+    await assemble(ctx, agent)
+    const search = await execute(ctx, agent, 'tool_search', { query: 'family_alpha' }, 'family-hide-search')
+    expect(search.isError).toBe(false)
+    const value = search.isError
+      ? undefined
+      : search.value as { directCallableTools: string[]; matches: { name: string }[] }
+    expect(value?.matches.map(match => match.name)).toContain('family_alpha')
+    expect(value?.directCallableTools).toContain('family_alpha')
+    expect(value?.directCallableTools).not.toContain('family_beta')
+
+    betaVisible = false
+    const denied = await execute(ctx, agent, 'family_beta', {}, 'family-hide-denied')
+    expect(denied.isError).toBe(true)
+    expect(denied.isError ? denied.error.message : '').toContain('not available on this agent')
+  })
+
+  it('hides a deferred tool only for the agent whose route is not ready', async () => {
+    const hidden = new WeakSet<object>()
+    const webFetch = tool('web_fetch')
+    const registry = {
+      get: (name: string, scope?: object) =>
+        name === 'web_fetch' && (scope === undefined || !hidden.has(scope)) ? webFetch : undefined,
+      getAll: (scope?: object) => scope === undefined || !hidden.has(scope) ? [webFetch] : [],
+    }
+    const { agent: agentA, ctx } = await setup(undefined, { mode: ['native-call'] }, undefined, context => {
+      context.tools.include(registry)
+    })
+    const sessionB = createTestSession(SessionId('progressive-agent-b'))
+    const agentB = {} as Agent
+    let scopeB!: Scope
+    await ctx.plugin(Object.assign((inner: Context) => {
+      scopeB = createScope(inner, agentB)
+    }, { inject: ['tools', 'systemPrompt'] }))
+    Object.assign(agentB, {
+      id: sessionB.id,
+      session: sessionB,
+      ctx: scopeB.ctx,
+    })
+    emitAgentEvent(ctx, agentB, 'agent/created', { source: 'startup' })
+
+    await assemble(ctx, agentA)
+    await assemble(ctx, agentB)
+    expect((await execute(ctx, agentA, 'tool_search', { query: 'web_fetch' }, 'isolation-a-visible')).isError).toBe(false)
+    expect((await execute(ctx, agentB, 'tool_search', { query: 'web_fetch' }, 'isolation-b-visible')).isError).toBe(false)
+
+    hidden.add(agentA)
+    const aSearch = await execute(ctx, agentA, 'tool_search', { query: 'web_fetch' }, 'isolation-a-hidden')
+    expect(aSearch.isError ? [] : (aSearch.value as { matches: { name: string }[] }).matches.map(match => match.name))
+      .not.toContain('web_fetch')
+    const bSearch = await execute(ctx, agentB, 'tool_search', { query: 'web_fetch' }, 'isolation-b-still-visible')
+    expect(bSearch.isError ? [] : (bSearch.value as { matches: { name: string }[] }).matches.map(match => match.name))
+      .toContain('web_fetch')
+    expect((await execute(ctx, agentB, 'web_fetch', {}, 'isolation-b-direct')).isError).toBe(false)
+  })
+
   it('does not promote an exact alwaysVisible tool registered after the freeze', async () => {
     const { agent, ctx } = await setup(undefined, { alwaysVisible: ['late_exact'] })
     await assemble(ctx, agent)

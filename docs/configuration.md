@@ -63,9 +63,14 @@ alwaysVisible:
 A matching tool must exist in the registered composition when the first assembly
 freezes the session surface. An exact entry offered by an inherited inclusion
 but still gated per Agent is allowed in advance and appears once the provider
-makes it ready. Tools registered later enter the deferred catalog even when
-their names match an `alwaysVisible` wildcard, so the active session prefix
-stays stable; a new session sees the new composition. Keep the list small:
+makes it ready. Deferred tools follow the Agent's live visibility too: the
+catalog is rebuilt when the Agent-visible set changes, even if the host emits no
+`tools/change`, so a tool hidden by provider readiness stops being searchable
+and returns when it is available again. That membership change can alter the
+deferred name list in the system prompt once. Tools registered later enter the
+deferred catalog even when their names match an `alwaysVisible` wildcard, so the
+active session prefix stays stable; a new session sees the new composition.
+Keep the list small:
 every entry costs input tokens on every request. Add a tool only when its schema
 is cheap relative to a search round.
 
