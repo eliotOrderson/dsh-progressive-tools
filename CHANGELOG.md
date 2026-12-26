@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.13.1] - 2026-12-26
 
 ### Changed
 
@@ -582,7 +582,8 @@ prefix is byte-stable again from the second request onward.
 - Bundle manifest, GitHub source-install build path, documentation, tests, and
   continuous integration.
 
-[Unreleased]: https://github.com/eliotOrderson/dsh-progressive-tools/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/eliotOrderson/dsh-progressive-tools/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/eliotOrderson/dsh-progressive-tools/releases/tag/v0.13.1
 [0.9.0]: https://github.com/eliotOrderson/dsh-progressive-tools/releases/tag/v0.9.0
 [0.8.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.6.0...v0.7.0

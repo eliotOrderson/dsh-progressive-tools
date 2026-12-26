@@ -1,5 +1,17 @@
 # Upgrade guide
 
+## Upgrade to 0.13.1
+
+The host patch now carries contract version 3: `ToolsService.setInjected`
+resolves definitions from the Agent's current view and reports the resolved
+names on the returned disposer. A host carrying an earlier patch exposes
+`setInjected` but not `stableDirectVersion = 3`; the plugin refuses that host
+instead of silently using the old admission semantics. This includes the
+marker-2 patch that stored definitions without reporting which names it
+resolved. Restore the original files from the earlier patch's
+`.stable-direct-backup-*` directory, restart DSH, and let the plugin apply the
+current patch. `mode: [stable-proxy]` continues to work without the host patch.
+
 ## Upgrade to 0.13.0
 
 This release changes the configuration shape and removes the old dynamic mode.
@@ -36,7 +48,7 @@ core peer ranges cover both.
   legend. Both default to false. Search result envelopes keep
   `action: 'search'` for compatibility.
 
-Direct calls require the current `ToolsService.setInjected` admission contract. The first load on
+Direct calls require the host `ToolsService.setInjected` API. The first load on
 an unpatched host applies the bundled host patch and requires a restart;
 read-only installations can set `autoPatchHost: false` and apply the patch
 explicitly. `mode: [stable-proxy]` does not need that API.
@@ -44,16 +56,6 @@ explicitly. `mode: [stable-proxy]` does not need that API.
 Both patch paths keep the original files in a hidden
 `.stable-direct-backup-*` directory inside the patched package and report that
 path. Copy those files back and restart DSH to roll back the host patch.
-
-The current host patch is contract version 3: `ToolsService.setInjected`
-resolves definitions from the Agent's current view and reports the resolved
-names on the returned disposer. A host carrying an earlier patch exposes
-`setInjected` but not `stableDirectVersion = 3`; the plugin refuses that host
-instead of silently using the old admission semantics. This includes the
-marker-2 patch that stored definitions without reporting which names it
-resolved. Restore the original files from the earlier patch's
-`.stable-direct-backup-*` directory, restart DSH, and let the plugin apply the
-current patch. `mode: [stable-proxy]` continues to work without the host patch.
 
 ## Upgrade to 0.12.1
 
