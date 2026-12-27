@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.2] - 2026-12-27
+
+### Fixed
+
+- Migrate hosts patched by 0.13.0 or earlier automatically. The load path and
+  `pnpm run patch:host` now reverse the bundled v1 or marker-2 stable-direct
+  patch, verify the current patch against the recovered originals, back up
+  those originals, and write the current contract instead of refusing to load.
+  A host that matches no bundled legacy patch still requires the documented
+  manual restore.
+
 ## [0.13.1] - 2026-12-26
 
 ### Changed
@@ -582,7 +593,8 @@ prefix is byte-stable again from the second request onward.
 - Bundle manifest, GitHub source-install build path, documentation, tests, and
   continuous integration.
 
-[Unreleased]: https://github.com/eliotOrderson/dsh-progressive-tools/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/eliotOrderson/dsh-progressive-tools/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/eliotOrderson/dsh-progressive-tools/releases/tag/v0.13.2
 [0.13.1]: https://github.com/eliotOrderson/dsh-progressive-tools/releases/tag/v0.13.1
 [0.9.0]: https://github.com/eliotOrderson/dsh-progressive-tools/releases/tag/v0.9.0
 [0.8.0]: https://github.com/everclear077/dsh-progressive-tools/compare/v0.7.0...v0.8.0

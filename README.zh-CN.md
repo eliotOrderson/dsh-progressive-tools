@@ -42,7 +42,7 @@ dsh web
 ```
 
 需要固定版本时，改用对应 tag 的 asset，例如
-`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.13.1/mr.robot-dsh-progressive-tools-0.13.1.tgz`。
+`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.13.2/mr.robot-dsh-progressive-tools-0.13.2.tgz`。
 
 **从源码 checkout 安装（开发）。**
 
@@ -84,7 +84,9 @@ pnpm run patch:host -- --root /path/to/@deepseek-ai/dsh
 
 自动路径和手动脚本都会在被修改的包内创建隐藏的 `.stable-direct-backup-*` 目录，按原相对路径保存原始文件。手动脚本会输出 `Backup: <path>`；自动路径会在重启错误中给出同一路径。要回滚，把这些文件复制回宿主包并重启 DSH。
 
-运行时插件直接从 DSH 自己的 profile `installAnchor` 取得正在运行的宿主路径。即使同时在 Linux、macOS 或 Windows 上装有多个 DSH，也能精确命中当前实例，不需要 `DSH_ROOT`，也不需要共享的 `profiles/node_modules` 层。该上下文不可用时，再回退到 `DSH_INSTALL_DIR`、通过宿主模块加载器解析 `@deepseek-ai/dsh`，以及旧版共享层。自动路径仍需要一次重启；如果宿主已经暴露当前准入契约，插件不会重复写入；旧补丁宿主需要先从备份恢复，再重新应用。
+0.13.0 及更早版本打过补丁的宿主会自动迁移：两条路径都会反向应用随包附带的旧补丁，用还原出的原始文件验证当前补丁可干净应用，备份这些原始文件，再写入当前契约。迁移后重启一次 DSH 即可。只有无法匹配任何随包旧补丁的宿主才需要按上面的步骤手工恢复。
+
+运行时插件直接从 DSH 自己的 profile `installAnchor` 取得正在运行的宿主路径。即使同时在 Linux、macOS 或 Windows 上装有多个 DSH，也能精确命中当前实例，不需要 `DSH_ROOT`，也不需要共享的 `profiles/node_modules` 层。该上下文不可用时，再回退到 `DSH_INSTALL_DIR`、通过宿主模块加载器解析 `@deepseek-ai/dsh`，以及旧版共享层。自动路径仍需要一次重启；如果宿主已经暴露当前准入契约，插件不会重复写入；旧补丁宿主会自动迁移到当前契约。
 
 ## 解决什么问题
 

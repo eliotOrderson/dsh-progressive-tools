@@ -50,7 +50,7 @@ dsh web
 ```
 
 To pin a version, use that release's asset instead, for example
-`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.13.1/mr.robot-dsh-progressive-tools-0.13.1.tgz`.
+`https://github.com/eliotOrderson/dsh-progressive-tools/releases/download/v0.13.2/mr.robot-dsh-progressive-tools-0.13.2.tgz`.
 
 **From a source checkout (development).**
 
@@ -106,6 +106,12 @@ Both the helper and the automatic load path write a hidden
 original files at their relative paths. The helper prints `Backup: <path>`; the
 automatic path includes the same path in its restart error. To roll back, copy
 those files back over the host package and restart DSH.
+
+A host patched by 0.13.0 or earlier is migrated automatically: both paths
+reverse the bundled legacy patch, verify the current patch against the
+recovered originals, back up those originals, and write the current contract.
+Restart DSH once after migration. Only a host that matches no bundled legacy
+patch needs the manual restore above.
 
 At runtime the plugin takes the running host from DSH's own profile
 `installAnchor`. This is exact even with multiple Linux, macOS, or Windows

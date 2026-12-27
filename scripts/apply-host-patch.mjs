@@ -60,10 +60,14 @@ function report(result) {
   console.log(`Patch: ${host.patchPath}`)
 
   if (result.changed) {
+    if (result.migratedFrom !== undefined) console.log(`Migrated legacy patch: ${result.migratedFrom}`)
     console.log(`Backup: ${result.backupRoot}`)
     console.log('Host patch applied and verified. Restart DSH before enabling direct calls.')
   } else if (result.state === 'applied') {
     console.log('Host patch is already applied. Restart DSH before enabling direct calls.')
+  } else if (result.legacyPatchPath !== undefined) {
+    console.log(`Legacy host patch detected: ${result.legacyPatchPath}`)
+    console.log('Host patch can be migrated and applied cleanly (dry run).')
   } else {
     console.log('Host patch can be applied cleanly (dry run).')
   }

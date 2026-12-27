@@ -193,6 +193,12 @@ Both patch paths keep the original files in a hidden
 prints that path; the automatic path reports it in the restart error. Copy the
 original files back and restart DSH to roll back the host patch.
 
+A host carrying the v1 or marker-2 stable-direct patch is migrated
+automatically. Both paths reverse the bundled legacy patch, verify that the
+current patch applies to the recovered originals, back up those originals, and
+write the current contract. Restart DSH after migration. A host that matches no
+bundled legacy patch still requires the manual restore above.
+
 ## Guidance deferral
 
 `deferToolGuidance: true` removes only sections whose names map exactly to a

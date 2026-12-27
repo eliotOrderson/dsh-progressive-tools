@@ -24,8 +24,18 @@ const STABLE_DIRECT_PATCH_TARGETS = [
   { dshVersion: '0.3.0-rc.4', toolsVersion: '0.3.0-rc.4', patchPath: STABLE_DIRECT_PATCH_PATH },
   { dshVersion: '0.3.0-rc.5', toolsVersion: '0.3.0-rc.5', patchPath: STABLE_DIRECT_PATCH_PATH },
 ] as const
+const LEGACY_STABLE_DIRECT_PATCH_PATHS = [
+  fileURLToPath(new URL('../../patches/legacy/stable-direct-v1.patch', import.meta.url)),
+  fileURLToPath(new URL('../../patches/legacy/stable-direct-v2.patch', import.meta.url)),
+] as const
 export const SUPPORTED_PATCH_VERSIONS = STABLE_DIRECT_PATCH_TARGETS.map(target => target.dshVersion)
 const PATCH_FILES = 3
+
+type PatchFiles = ReturnType<typeof parsePatch>
+interface PatchOutput {
+  readonly target: string
+  readonly content: string
+}
 
 export interface HostPackage {
   readonly dshRoot: string | undefined
@@ -44,8 +54,22 @@ export interface HostPatchOptions {
 }
 
 export type HostPatchResult =
-  | { readonly host: HostPackage; readonly state: 'applicable' | 'applied'; readonly changed: false }
-  | { readonly host: HostPackage; readonly state: 'applied'; readonly changed: true; readonly backupRoot: string }
+  | {
+    readonly host: HostPackage
+    readonly state: 'applicable'
+    readonly changed: false
+    /** Set when a dry run would migrate this legacy patch. */
+    readonly legacyPatchPath?: string
+  }
+  | { readonly host: HostPackage; readonly state: 'applied'; readonly changed: false }
+  | {
+    readonly host: HostPackage
+    readonly state: 'applied'
+    readonly changed: true
+    readonly backupRoot: string
+    /** Set when the change also replaced an earlier bundled patch. */
+    readonly migratedFrom?: string
+  }
 
 interface PackageManifest {
   readonly name?: unknown
@@ -280,16 +304,17 @@ function assertRealTarget(toolsRoot: string, target: string): void {
 }
 
 function applyDirection(
-  files: ReturnType<typeof parsePatch>,
+  files: PatchFiles,
   toolsRoot: string,
   reverse: boolean,
-): { ok: true; outputs: { target: string; content: string }[] } | { ok: false; target?: string } {
-  const outputs: { target: string; content: string }[] = []
+  sources?: ReadonlyMap<string, string>,
+): { ok: true; outputs: PatchOutput[] } | { ok: false; target?: string } {
+  const outputs: PatchOutput[] = []
   for (const file of files) {
     const target = targetPath(toolsRoot, file)
     if (!existsSync(target)) throw new Error(`Patch target is missing: ${target}`)
     assertRealTarget(toolsRoot, target)
-    const source = readFileSync(target, 'utf8')
+    const source = sources?.get(target) ?? readFileSync(target, 'utf8')
     const next = applyPatch(source, reverse ? reversePatch(file) : file, { fuzzFactor: 0 })
     if (typeof next !== 'string') return { ok: false, target }
     outputs.push({ target, content: next })
@@ -297,15 +322,30 @@ function applyDirection(
   return { ok: true, outputs }
 }
 
-function patchState(files: ReturnType<typeof parsePatch>, toolsRoot: string): 'applicable' | 'applied' {
+type PatchState =
+  | { readonly state: 'applicable' | 'applied' }
+  | { readonly state: 'legacy'; readonly patchPath: string; readonly files: PatchFiles }
+
+function patchState(files: PatchFiles, toolsRoot: string): PatchState {
   const forward = applyDirection(files, toolsRoot, false)
-  if (forward.ok) return 'applicable'
+  if (forward.ok) return { state: 'applicable' }
   const reverse = applyDirection(files, toolsRoot, true)
-  if (reverse.ok) return 'applied'
+  if (reverse.ok) return { state: 'applied' }
+  const legacy = LEGACY_STABLE_DIRECT_PATCH_PATHS.flatMap(patchPath => {
+    const legacyFiles = parseHostPatch(patchPath)
+    return applyDirection(legacyFiles, toolsRoot, true).ok ? [{ patchPath, files: legacyFiles }] : []
+  })
+  if (legacy.length === 1 && legacy[0] !== undefined) {
+    return { state: 'legacy', patchPath: legacy[0].patchPath, files: legacy[0].files }
+  }
+  if (legacy.length > 1) {
+    throw new Error(`Multiple bundled legacy host patches reverse cleanly from ${toolsRoot}; refusing to guess.`)
+  }
   throw new Error(
     `The host patch does not apply cleanly to ${toolsRoot}.`
     + `\nCould not apply to: ${forward.target ?? 'unknown file'}`
     + `\nCould not reverse from: ${reverse.target ?? 'unknown file'}`
+    + `\nNo bundled legacy host patch could be reversed from the current files.`
     + `\nIf the package was partially patched, copy the original files back from its .stable-direct-backup-* directory.`,
   )
 }
@@ -350,13 +390,88 @@ function restoreTargets(
   }
 }
 
+function snapshotTargets(files: PatchFiles, toolsRoot: string): PatchOutput[] {
+  return files.map(file => {
+    const target = targetPath(toolsRoot, file)
+    if (!existsSync(target)) throw new Error(`Patch target is missing: ${target}`)
+    assertRealTarget(toolsRoot, target)
+    return { target, content: readFileSync(target, 'utf8') }
+  })
+}
+
+function backupOutputs(files: PatchFiles, toolsRoot: string, outputs: readonly PatchOutput[]): string {
+  const byTarget = new Map(outputs.map(output => [output.target, output.content] as const))
+  const backupRoot = mkdtempSync(join(toolsRoot, '.stable-direct-backup-'))
+  for (const file of files) {
+    const target = targetPath(toolsRoot, file)
+    const content = byTarget.get(target)
+    if (content === undefined) throw new Error(`No backup content was recovered for ${target}`)
+    const relativeName = target.slice(toolsRoot.length).replace(/^[/\\]+/, '')
+    const destination = join(backupRoot, relativeName)
+    mkdirSync(dirname(destination), { recursive: true })
+    writeFileSync(destination, content, 'utf8')
+  }
+  return backupRoot
+}
+
+function migrateLegacyPatch(
+  host: HostPackage,
+  files: PatchFiles,
+  legacy: { readonly patchPath: string; readonly files: PatchFiles },
+): HostPatchResult {
+  const recovered = applyDirection(legacy.files, host.toolsRoot, true)
+  if (!recovered.ok) {
+    throw new Error(
+      `The legacy host patch no longer reverses from ${host.toolsRoot}.`
+      + `\nCould not reverse from: ${recovered.target ?? 'unknown file'}`
+      + `\nCopy the original files back from its .stable-direct-backup-* directory.`,
+    )
+  }
+  const recoveredSources = new Map(recovered.outputs.map(output => [output.target, output.content] as const))
+  const migrated = applyDirection(files, host.toolsRoot, false, recoveredSources)
+  if (!migrated.ok) {
+    throw new Error(
+      `The current host patch does not apply after reverting ${legacy.patchPath}; the package was modified beyond the bundled legacy patch.`
+      + `\nCould not apply to: ${migrated.target ?? 'unknown file'}`
+      + `\nCopy the original files back from its .stable-direct-backup-* directory.`,
+    )
+  }
+
+  const previous = snapshotTargets(files, host.toolsRoot)
+  const backupRoot = backupOutputs(files, host.toolsRoot, recovered.outputs)
+  try {
+    writeOutputs(migrated.outputs)
+    if (patchState(files, host.toolsRoot).state !== 'applied') {
+      throw new Error('The host patch did not verify after migrating the legacy patch')
+    }
+  } catch (error) {
+    const patchError = error instanceof Error ? error.message : String(error)
+    try {
+      writeOutputs(previous)
+    } catch (restoreError) {
+      throw new Error(
+        `The host patch migration failed and restoring the previous patched files also failed. Backup: ${backupRoot}.\n`
+        + `Patch error: ${patchError}\n`
+        + `Restore error: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+      )
+    }
+    throw new Error(
+      `The host patch migration failed; restored the previous patched files. Backup: ${backupRoot}.\n${patchError}`,
+    )
+  }
+  return { host, state: 'applied', changed: true, backupRoot, migratedFrom: legacy.patchPath }
+}
+
 export function applyHostPatch(options: HostPatchOptions = {}): HostPatchResult {
   const host = locateHost(options)
   const files = parseHostPatch(host.patchPath)
   const state = patchState(files, host.toolsRoot)
-  if (state === 'applied' || options.dryRun) {
-    return { host, state, changed: false }
+  if (state.state === 'applied') return { host, state: 'applied', changed: false }
+  if (state.state === 'legacy') {
+    if (options.dryRun) return { host, state: 'applicable', changed: false, legacyPatchPath: state.patchPath }
+    return migrateLegacyPatch(host, files, state)
   }
+  if (options.dryRun) return { host, state: 'applicable', changed: false }
 
   const applied = applyDirection(files, host.toolsRoot, false)
   if (!applied.ok) throw new Error(`The host patch failed to apply to: ${applied.target}`)
@@ -364,7 +479,7 @@ export function applyHostPatch(options: HostPatchOptions = {}): HostPatchResult 
 
   try {
     writeOutputs(applied.outputs)
-    if (patchState(files, host.toolsRoot) !== 'applied') {
+    if (patchState(files, host.toolsRoot).state !== 'applied') {
       throw new Error('The host patch did not verify after applying')
     }
   } catch (error) {

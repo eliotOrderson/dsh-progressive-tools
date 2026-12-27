@@ -23,10 +23,12 @@ the published `engines.dsh` and core peer ranges cover both `0.3.0-rc.4` and
 `host-patch.spec.ts` copies the development package to a temporary host,
 reverse-applies the patch to produce an unpatched target, and exercises the
 helper's dry run, apply, backup, verification, and idempotent rerun. It also
-checks the version table for both supported host pairs and rejects unknown
-pairs unless `--force` is set. It verifies hard-link-safe replacement,
-symbolic-link rejection, and that restore failures still report the backup
-path.
+applies the bundled v1 and marker-2 legacy patches, checks that both are
+migrated to the current contract with backups of the recovered originals, and
+checks that a host matching no bundled legacy patch is refused. It also checks
+the version table for both supported host pairs and rejects unknown pairs
+unless `--force` is set. It verifies hard-link-safe replacement, symbolic-link
+rejection, and that restore failures still report the backup path.
 `plugin.spec.ts` covers load-time automatic application, opt-out, no-op when
 the API is already present, and patch-failure reporting.
 The plugin and agent-loop suites pin direct calls as the default and use

@@ -40,7 +40,11 @@ The bundled host patch is selected by exact DSH and dsh-tools version pairs.
 `0.3.0-rc.4` and `0.3.0-rc.5` share the same version-neutral diff. A future
 release whose target files differ gets its own patch file and target-table
 entry. An unrecognized pair fails before any host file is written unless
-`--force` is used, which selects the latest known patch.
+`--force` is used, which selects the latest known patch. A host already carrying
+the bundled v1 or marker-2 stable-direct patch is migrated by reversing that
+legacy patch, verifying the current patch against the recovered originals, and
+backing up those originals before writing the current contract. A host that
+matches no bundled legacy patch is refused instead of guessing.
 
 ## Request projection
 

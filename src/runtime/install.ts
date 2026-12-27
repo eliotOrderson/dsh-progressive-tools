@@ -96,7 +96,9 @@ export function install(ctx: Context, input: Config): void {
         )
       }
       throw new Error(result.changed
-        ? `Host patch applied to ${result.host.toolsRoot}. Restart DSH to enable direct calls. Backup: ${result.backupRoot}.`
+        ? `${result.migratedFrom === undefined
+          ? 'Host patch applied'
+          : 'Legacy host patch migrated and current host patch applied'} to ${result.host.toolsRoot}. Restart DSH to enable direct calls. Backup: ${result.backupRoot}.`
         : `Host patch is already applied at ${result.host.toolsRoot}, but this process does not expose the current ToolsService.setInjected admission contract. Restart DSH to enable direct calls.`)
     }
     throw new Error('a mode set that includes native-call requires the current ToolsService.setInjected admission contract from the stable-direct host patch')

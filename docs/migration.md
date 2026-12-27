@@ -1,16 +1,24 @@
 # Upgrade guide
 
+## Upgrade to 0.13.2
+
+A host carrying the v1 or marker-2 stable-direct patch is migrated
+automatically. The load path and `pnpm run patch:host` reverse the bundled
+legacy patch, verify the current patch against the recovered originals, back
+up those originals, and write the current contract; restart DSH once
+afterward. A host that matches no bundled legacy patch still requires copying
+the original files back from its `.stable-direct-backup-*` directory and
+restarting DSH.
+
 ## Upgrade to 0.13.1
 
-The host patch now carries contract version 3: `ToolsService.setInjected`
-resolves definitions from the Agent's current view and reports the resolved
-names on the returned disposer. A host carrying an earlier patch exposes
-`setInjected` but not `stableDirectVersion = 3`; the plugin refuses that host
-instead of silently using the old admission semantics. This includes the
-marker-2 patch that stored definitions without reporting which names it
-resolved. Restore the original files from the earlier patch's
-`.stable-direct-backup-*` directory, restart DSH, and let the plugin apply the
-current patch. `mode: [stable-proxy]` continues to work without the host patch.
+The host patch carries contract version 3: `ToolsService.setInjected` resolves
+definitions from the Agent's current view and reports the resolved names on the
+returned disposer. A host carrying an earlier patch exposes `setInjected` but
+not `stableDirectVersion = 3`; the plugin does not silently use the old
+admission semantics. This includes the marker-2 patch that stored definitions
+without reporting which names it resolved. Upgrade to 0.13.2 for automatic
+migration. `mode: [stable-proxy]` continues to work without the host patch.
 
 ## Upgrade to 0.13.0
 
